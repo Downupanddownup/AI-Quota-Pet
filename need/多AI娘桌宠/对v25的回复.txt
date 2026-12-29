@@ -1,0 +1,16 @@
+﻿Q1：仓库是私有（Private）还是公开（Public）？Kimi 立绘与 `need` 里的 15MB B 站参考截图是否按你的决定原样保留入库？
+答：是公开仓库
+
+Q2：是否授权我现在把第三节的 `.gitignore` 写入项目根目录，并执行 `git init`、首次提交和推送到 `https://github.com/Downupanddownup/AI-Quota-Pet.git`（main 分支）？
+答：-
+
+
+
+
+
+引用：. 用命令行启动（PowerShell 一行）
+Start-Process "C:\NotSystem\project\AI-Quota-Pet\out\release\AI-Quota-Pet.exe"
+复制
+4. 改过代码后，先编译再启动（重要提醒）
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\NotSystem\pr……
+我：那你这些内容一定要写到那个README里面去啊，不然的话别人不知道的。然后关于那个发布版本的那个EXE。是不是也可以放到那个仓库里面去？GitHub。

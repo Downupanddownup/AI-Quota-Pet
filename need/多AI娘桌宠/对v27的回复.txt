@@ -1,0 +1,6 @@
+﻿Q1：方案已收敛为纯源码入库（不含编译 EXE / `dist` 包，附双击构建启动的 `build-and-run.cmd`），是否现在明确授权我写入 README、`.gitignore`、LICENSE 和该脚本，并执行 `git init`、自检、首次提交和推送到公开仓库 `https://github.com/Downupanddownup/AI-Quota-Pet.git` 的 `main` 分支？
+答：行，可以，那就这样子吧，你把那个代码关联到我的仓库并提交上去，可以吗
+
+
+
+

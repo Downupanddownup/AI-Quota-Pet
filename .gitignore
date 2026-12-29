@@ -1,0 +1,25 @@
+# 1. AI Process 私有流程数据（通用规则：仓库任意层级下，所有以 .aiprocess 开头的目录或文件）
+#    覆盖 need/.aiprocess-repo/ 与 need/多AI娘桌宠/.aiprocess/，不影响 need/ 下其他资料。
+.aiprocess*
+
+# 2. 本机构建输出（仅根目录 out/，含编译出的 EXE、运行包与测试探针，可由 build.ps1 一键重建）
+/out/
+
+# 3. C# / Visual Studio 编译与 IDE 临时文件
+[Bb]in/
+[Oo]bj/
+.vs/
+.idea/
+*.user
+
+# 4. 凭据、令牌与本地密钥（精确名称，绝不入库）
+.env
+.env.*
+!.env.example
+credentials/
+kimi-code.json
+kimi_code_key.txt
+
+# 5. Windows 系统垃圾文件
+Thumbs.db
+Desktop.ini

@@ -1,0 +1,16 @@
+﻿C:\NotSystem\project\AI-Quota-Pet\need\基础信息\AINIANG-GLM.md
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\多AI娘桌宠_实施协作方案-dot.md
+
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\基础信息.txt
+
+喂，你能看到吗？我急需你的帮助啊。当然你要注意一下你的额度，这上面我关于一个 aI娘的一个桌宠软件的一个设计的一个分析。今天时间有限，我们重点去考虑的是那个Codex，也就是ChatGPT的一个形象。当然了，我可能首先要去做的是一个一个一个一个一个一个整体的一个结构设计吧。然后再来回到一个形象设计上。
+
+你帮我先看一看啊，先别急着去做啊。我们本身，你先把相关素材资料都给我看一遍。当然，涉及到视频啊什么东西，就是额度消耗高的你先跳过啊，我们先把基础的一个方向，要做些什么事情定下来。
+
+接下来参考以下合作方案互动。方案表达合作意图，不是必须机械执行的流程；请以我的最新表达和当前实际情况为准。
+
+方案：意图与方案协作
+用途：在答案或实现路径尚未确定时，先澄清意图与成果标准，再讨论和选择方案，经用户确认后衔接现有流程
+正文：C:\NotSystem\ClaudeCodeTool\AIProcess\app\modules\knowledge\data\intent_solution\body.txt
+
+请先阅读正文。正文中的 {{ref:id}} 对应“C:\NotSystem\ClaudeCodeTool\AIProcess\app\modules\knowledge\data\intent_solution\references\<id>\body.md”，相关细则按需读取。

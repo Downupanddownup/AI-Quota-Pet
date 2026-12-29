@@ -1,0 +1,5 @@
+给 AI-Quota-Pet 补一个刚查实的技术点，可以直接转给你的 Agent：
+
+DeepSeek Harness 已有原生余额查询服务 ctx.deepseekAccount.getBalance(client)，可复用现有账号登录态，无需把 API Key 交给桌宠。官方文档 (https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/account.zh.md)。已有鲸鱼桌宠插件 (https://github.com/MeteorNOX/DeepSeek-Balance-Whale-Widget#致谢)采用它。
+
+TV-03 现在只需验证你的 Harness 版本是否支持、读数是否与原生余额面板一致，以及实际模型请求扣的是不是同一个钱包。另一个小坑：同一 Windows Terminal 内切换 Agent 标签页未必触发前台窗口变化事件，TV-04 要测一下标题变化监听。

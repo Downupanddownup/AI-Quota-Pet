@@ -1,0 +1,15 @@
+Kimi 角色素材与代码来源说明
+
+1. 代码来源与许可
+本工程 Kimi 数据解析、OAuth 保护、平板透视和圆环绘制改编自：
+- C:\NotSystem\project\Kimi-Quota-Pet（原仓库仅作只读参考，本工程运行不依赖它）
+- 外壳原 lineage：VKmich16/VK-1 Windows v3（MIT，https://github.com/VKmich16/VK-1）
+代码 MIT 许可与版权行见同目录 LICENSE.txt：
+Copyright (c) 2026 VKmich16 (original DSH balance pet, https://github.com/VKmich16/VK-1)
+Copyright (c) 2026 Kimi-Quota-Pet contributors
+
+2. 角色立绘素材许可
+images/ 下的 sprite.png、expression_11.png、expression_12.png、expression_21.png、expression_22.png
+以及 pet.ico 来自 Kimi-Quota-Pet 原项目自备素材。
+按原仓库 LICENSE 末尾素材说明：立绘不适用代码 MIT 许可（“为本项目自备素材，由项目作者用图像生成模型创作，不适用上面的代码许可，转载/二次使用请自行确认”）。
+本程序仅限用户本机个人自用运行，不对外公开分发；请不要把本运行包当作 MIT 开源美术包发布。

@@ -1,0 +1,35 @@
+{
+  "FormatVersion": 1,
+  "AgentId": "kimi",
+  "CanvasWidth": 1304,
+  "CanvasHeight": 1024,
+  "PivotX": 652,
+  "PivotY": 1024,
+  "MirrorCharacters": true,
+  "FallbackImage": "images/sprite.png",
+  "Images": {
+    "normal": "images/expression_11.png",
+    "low": "images/expression_12.png",
+    "offline": "images/expression_21.png",
+    "enter": "images/expression_11.png",
+    "consume": "images/expression_22.png"
+  },
+  "Regions": {
+    "long_used": { "X": 570, "Y": 760, "W": 110, "H": 34 },
+    "long_remaining": { "X": 700, "Y": 760, "W": 110, "H": 34 },
+    "short_used": { "X": 35, "Y": 80, "W": 150, "H": 40 }
+  },
+  "Quads": {
+    "panel": [
+      { "X": 516.68, "Y": 669.34 },
+      { "X": 844.25, "Y": 632.48 },
+      { "X": 866.08, "Y": 833.27 },
+      { "X": 535.69, "Y": 870.13 }
+    ]
+  },
+  "Ring": { "Cx": 153, "Cy": 138, "Radius": 139, "StrokeWidth": 12 },
+  "Actions": {
+    "enter": { "DurationMs": 680, "OffsetX": 0, "OffsetY": -22, "ScaleDelta": 0 },
+    "consume": { "DurationMs": 850, "OffsetX": 8, "OffsetY": 3, "ScaleDelta": 0 }
+  }
+}

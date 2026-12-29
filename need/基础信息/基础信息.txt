@@ -1,0 +1,27 @@
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\AINIANG-GLM.md
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\dot的补充信息.txt
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\多AI娘桌宠_实施协作方案-dot.md
+
+上面三份分别是先和那个GIM讨论了，然后后面再和那个ChatGPT的DOT讨论的一个结果。
+
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\盘点各ai娘形象的由来
+这份文件的话，是B站上的一个视频，它的那个字幕和评论区以及视频的一个相关简介的一个那个一个抓取的数据。那个视频你不用去看了，反正字幕都在那了。就是这个主要是用来参考一下各个AI娘。的一个由来，重点其实是抓的是Deepseek和那个呃那个那个龙娘，也就是ChatGPT。主要抓一下它们的由来和它们的性格特征。
+
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\参考图\龙娘\龙娘上半侧身.png
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\参考图\龙娘\龙娘侧脸特写.png
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\参考图\龙娘\龙娘半身侧身.png
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\参考图\龙娘\龙娘半身全脸.png
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\参考图\龙娘\龙娘脸部特写.png
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\参考图\龙娘\龙年蹲立侧身.png
+然后这几张图的话，就是我从B站上找了一个比较清晰度很高的4K清晰度的一个龙娘的视频上的一个截图。当然它只有一个侧身的一个图，大部分，去，没有一个全身正面照。稍微可惜点，但它清晰度确实够高。所以我想通过这个东西，你能够是不是能够形成一种参考？当然我不太确定这个，她的一个性格和那个由来里面的性格是不是能匹配得上啊？或者说其他的一些。对于龙娘来说更加，龙娘的性格她是不是沉稳呢？是沉稳呢？还是一个？高傲的一个性格呢？我不太确定啊。
+
+
+这里面的核心主旨，哎，其实还是就是我们要设计一个软件，一个桌宠，能够兼容各个不同的 aI娘，上面就是我搜集的相关资料。
+
+C:\NotSystem\project\Kimi-Quota-Pet
+这是一个现成的kimi的一个桌宠软件。我上面讨论也是基于这个软件去去延伸出来的。当然我们自己新设计的桌宠的话，可以是独立的项目。但是思路可以参考这个。另外，Kimi的一个形象就直接定这个就可以了，它里面Kimi形象设计相当不错。
+
+C:\NotSystem\project\Kimi-Quota-Pet\art
+这里面是Kimi桌宠的一个素材形象，当然它具体用的是哪一个我还不太确定，当然最可能的是这样两个。
+"C:\NotSystem\project\Kimi-Quota-Pet\art\kimi-pet-new.png"
+"C:\NotSystem\project\Kimi-Quota-Pet\art\kimi-grid.webp"

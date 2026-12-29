@@ -1,0 +1,28 @@
+{
+  "FormatVersion": 1,
+  "AgentId": "codex",
+  "CanvasWidth": 1200,
+  "CanvasHeight": 1100,
+  "PivotX": 600,
+  "PivotY": 1080,
+  "MirrorCharacters": false,
+  "FallbackImage": "images/placeholder.png",
+  "Images": {
+    "normal": "images/placeholder.png",
+    "low": "images/placeholder.png",
+    "offline": "images/placeholder.png",
+    "enter": "images/placeholder.png",
+    "consume": "images/placeholder.png"
+  },
+  "Regions": {
+    "long_used": { "X": 70, "Y": 840, "W": 320, "H": 190 },
+    "long_remaining": { "X": 440, "Y": 840, "W": 320, "H": 190 },
+    "short_used": { "X": 810, "Y": 840, "W": 320, "H": 190 }
+  },
+  "Quads": {},
+  "Ring": null,
+  "Actions": {
+    "enter": { "DurationMs": 680, "OffsetX": 0, "OffsetY": -36, "ScaleDelta": 0 },
+    "consume": { "DurationMs": 860, "OffsetX": 14, "OffsetY": 0, "ScaleDelta": 0 }
+  }
+}

@@ -1,0 +1,9 @@
+﻿Q1：发布版运行包放到 GitHub 的方式选哪一种？
+答：-
+
+Q2：是否现在一次性授权我执行上面第三节的全部步骤（写 `README.md`、`.gitignore`、根 `LICENSE`，生成 `dist/` zip，以及 `git init` / 自检 / `commit` / `push` 到公开仓库 main）？
+答：-
+
+如果说那个在笔记本电脑上面直接编译起来也很方便的话，那EXE文件可以不放。
+
+

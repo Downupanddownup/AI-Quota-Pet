@@ -1,0 +1,17 @@
+﻿Q1：龙娘首轮按“一张常态打底，改出另外四张，共五张可单独预览的完整效果图”来定，可以吗？
+答：可以啊。那我们接下来重点，我们先定一下标准呗。就以框架标准，还有就是角AI娘的角色设计标准。这两份标准文档定下来，然后我们再讨论实施方案。然后我看你前面是把那个两份文档已经先写进去了。我不知道这两份文档当前来讲是否是是否还是一个符合我们刚才的一个说法。我之所以说先定标准，其实就是因为标准不太容易改。比较容易后续一起一直能够遵循在能够遵循，所以说我们想先定好标准嘛。
+
+
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\多AI娘桌宠_意图与标准.md
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\多AI娘桌宠_实施协作方案-dot.md
+
+那不知道你有没有懂我的意思？另外关于那个那个操作性的话，其实就关于那个政策表达的操作性啊？其实我是我这边有概念叫AI操作延伸它的一个，反正就你这功能能够交给AI去做，而且它能够自己去反馈，能够去执行，能够去判断这个结果怎么样
+
+【接下来参考以下合作方案互动。方案表达合作意图，不是必须机械执行的流程；请以我的最新表达和当前实际情况为准。
+
+方案：AI 操作原生设计
+用途：在软件功能设计中应用 AI 操作原生的七项标准，明确 AI 的使用方式、业务边界、观察与校验要求
+正文：C:\NotSystem\ClaudeCodeTool\AIProcess\app\modules\knowledge\data\ai_native_operation_design\body.txt
+
+请先阅读正文。正文中的 {{ref:id}} 对应“C:\NotSystem\ClaudeCodeTool\AIProcess\app\modules\knowledge\data\ai_native_operation_design\references\<id>\body.md”，相关细则按需读取。】
+

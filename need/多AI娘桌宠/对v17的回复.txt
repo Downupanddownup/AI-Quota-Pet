@@ -1,0 +1,7 @@
+﻿好吧，反正那么接下来我们就考虑关于怎么去实现吧。你这主体框架怎么去实现啊？还有各个Agent它的接入以及当前Kimi的一个接入。那我们先把当前要做哪些功能，哪些功能是要做进来的，是不是要先列个清单啊？然后列个实施方案，当前也没什么疑问。那因为我知道你的额度是有限的，所以说我打算是让Kimi来做的，所以说你需要把这些问题讲清楚，这样子我才能让Kimi去接手去实现。你你懂我的意思吗？
+
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\多AI娘桌宠_AI娘角色设计标准.md
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\多AI娘桌宠_实施协作方案-dot.md
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\多AI娘桌宠_意图与标准.md
+C:\NotSystem\project\AI-Quota-Pet\need\基础信息\多AI娘桌宠_框架标准.md
+然后这些文件以及前面的基础信息上的文件，也都得暴露给那个Kimi的。
