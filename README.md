@@ -116,6 +116,7 @@ Start-Process ".\out\release\AI-Quota-Pet.exe"
 - `ShotRunner.exe --live --out <目录> --assets out/release/assets`：生成真实额度截图 + 五组预览 + 多尺寸左右停靠对照图和深浅背景拼图。
 - `MemoryRunner.exe`：实测分层窗口下角色驻留与高频切换后的内存回落、GDI/USER 句柄稳定性、隐藏角色子进程释放；并复制 `out/release` 到临时目录验证单实例、预置设置加载、WM_CLOSE 退出无子进程残留、运行目录零配置/日志写入。
 - `Invoke-LiveDesktopAcceptance.ps1`（内部调用 `DesktopProof.exe`）：重启正式桌宠，真实切换 ChatGPT/Kimi Code 验证角色跟随与隐藏子进程关闭，并输出桌面实拍图。**注意：运行该脚本会退出正在运行的旧版 Kimi 桌宠进程并只保留新桌宠运行（不会删除或修改原仓库文件）。**
+- `Fix01Verifier.exe`：结果微调 01 的综合验收工具（验证离线 ShotRunner 双顺序与换图隔离、5 张小样多轮内存/GDI 趋势，以及隔离实例上的非置顶遮挡覆盖与物理鼠标拖动丝滑吸附；使用独立实例键和临时设置目录，不修改用户显示偏好）。
 
 ### 关于把发布版 EXE 放到 GitHub（可选做法）
 

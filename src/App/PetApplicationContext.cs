@@ -26,6 +26,7 @@ namespace AiQuotaPet.App
         private string _appliedDock = null;
         private string _appliedRole = null;
         private bool _exiting;
+        private DateTime _nextTopmostCheckUtc = DateTime.MinValue;
 
         public PetApplicationContext(string settingsDir, bool codexPersistentSession)
         {
@@ -47,6 +48,7 @@ namespace AiQuotaPet.App
             _window.MenuRequested += pt => ShowMenu(pt);
             _window.FreePositionCommitted += (x, y) => _core.SaveFreePosition(x, y);
             _window.DockModeCommitted += mode => _core.SetDockMode(mode);
+            _window.SnapFinished += delegate { if (!_exiting) ReapplyDesktopLayout(); };
             _window.DisplayConfigurationChanged += () => ReapplyDesktopLayout();
             _window.FormClosed += (s, e) => { if (!_exiting) ExitApp(); };
 
@@ -77,6 +79,17 @@ namespace AiQuotaPet.App
             _uiTimer.Tick += (s, e) =>
             {
                 _core.Tick();
+                DateTime nowUtc = DateTime.UtcNow;
+                if (nowUtc >= _nextTopmostCheckUtc)
+                {
+                    _nextTopmostCheckUtc = nowUtc.AddSeconds(1);
+                    try
+                    {
+                        if (_core.ShouldShowWindow && _window.Visible && !_window.IsDragging && !_window.IsSnapping)
+                            TopmostGuard.MaintainIfCoveredByNonTopmost(_window.Handle);
+                    }
+                    catch (Exception ex) { _log.Write("topmost check failed: " + ex.GetType().Name); }
+                }
                 if (_core.HasActiveAnimation) RenderWindow();
             };
             _uiTimer.Start();
@@ -131,7 +144,7 @@ namespace AiQuotaPet.App
 
         private void ReapplyDesktopLayoutIfNeeded()
         {
-            if (_window.IsDragging) return;
+            if (_window.IsDragging || _window.IsSnapping) return;
             var f = _core.GetFrameSnapshot();
             if (f == null) return;
             if (_appliedSize != _core.SizePx || _appliedDock != _core.DockMode || _appliedRole != f.AgentId ||
@@ -158,7 +171,25 @@ namespace AiQuotaPet.App
 
         private void RenderWindow()
         {
-            _window.RenderFrame(delegate(IDrawSurface surface) { _core.DrawCurrent(surface); });
+            try
+            {
+                _window.RenderFrame(delegate(IDrawSurface surface) { _core.DrawCurrent(surface); });
+            }
+            catch (Exception ex)
+            {
+                _log.Write("render failed: " + ex.GetType().Name);
+                try
+                {
+                    _window.RenderFrame(delegate(IDrawSurface surface)
+                    {
+                        using (var b = new SolidBrush(Color.FromArgb(235, 28, 36, 56)))
+                            surface.Graphics.FillRectangle(b, 8, 8, 190, 44);
+                        using (var f = new Font("Microsoft YaHei UI", 14, FontStyle.Bold))
+                            DrawUtil.TextCenter(surface.Graphics, "显示异常·右键可用", f, Color.White, new RectangleF(8, 8, 190, 44));
+                    });
+                }
+                catch { }
+            }
         }
 
         private void ShowMenu(Point screenPt)
@@ -216,9 +247,9 @@ namespace AiQuotaPet.App
 
             var posMenu = new ToolStripMenuItem("位置与吸附");
             string dock = _core.DockMode;
-            posMenu.DropDownItems.Add(new ToolStripMenuItem("左下角停靠", null, (s, e) => _core.SetDockMode("left")) { Checked = dock == "left" });
-            posMenu.DropDownItems.Add(new ToolStripMenuItem("右下角停靠", null, (s, e) => _core.SetDockMode("right")) { Checked = dock == "right" });
-            posMenu.DropDownItems.Add(new ToolStripMenuItem("不吸附（自由位置）", null, (s, e) => _core.SetDockMode("none")) { Checked = dock == "none" });
+            posMenu.DropDownItems.Add(new ToolStripMenuItem("左下角停靠", null, (s, e) => ApplyDockFromMenu("left")) { Checked = dock == "left" });
+            posMenu.DropDownItems.Add(new ToolStripMenuItem("右下角停靠", null, (s, e) => ApplyDockFromMenu("right")) { Checked = dock == "right" });
+            posMenu.DropDownItems.Add(new ToolStripMenuItem("不吸附（自由位置）", null, (s, e) => ApplyDockFromMenu("none")) { Checked = dock == "none" });
             posMenu.DropDownItems.Add(new ToolStripSeparator());
             posMenu.DropDownItems.Add(new ToolStripMenuItem("翻转立绘（文字保持正向）", null, (s, e) => _core.SetFlip(!_core.Flip)) { Checked = _core.Flip });
             _menu.Items.Add(posMenu);
@@ -249,6 +280,12 @@ namespace AiQuotaPet.App
             var quit = new ToolStripMenuItem("退出");
             quit.Click += (s, e) => ExitApp();
             _menu.Items.Add(quit);
+        }
+
+        private void ApplyDockFromMenu(string mode)
+        {
+            _core.SetDockMode(mode);
+            if (!_window.IsSnapping && !_window.IsDragging) ReapplyDesktopLayout();
         }
 
         private void AddPreviewItem(ToolStripMenuItem parent, string text, string scenario)

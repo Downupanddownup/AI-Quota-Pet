@@ -88,20 +88,41 @@ namespace AiQuotaPet.Agents.Codex.View
         {
             string fullRel = "codex/default/" + relImage;
             string key = fullRel + "|" + surface.Width + "x" + surface.Height;
-            Bitmap bmp;
-            if (_scaledCache.TryGetValue(key, out bmp)) return bmp;
-            using (Image raw = _assets.LoadImage(fullRel))
+            Bitmap cached;
+            if (_scaledCache.TryGetValue(key, out cached)) return cached;
+
+            Bitmap scaled = TryCreateScaled(fullRel, surface);
+            if (scaled == null && !string.IsNullOrEmpty(_layout.FallbackImage) && relImage != _layout.FallbackImage)
+                scaled = TryCreateScaled("codex/default/" + _layout.FallbackImage, surface);
+            if (scaled == null) return null;
+
+            foreach (var kv in _scaledCache) kv.Value.Dispose();
+            _scaledCache.Clear();
+            _scaledCache[key] = scaled;
+            return scaled;
+        }
+
+        private Bitmap TryCreateScaled(string assetsRelPath, IDrawSurface surface)
+        {
+            Bitmap scaled = null;
+            try
             {
-                var scaled = new Bitmap(surface.Width, surface.Height, PixelFormat.Format32bppArgb);
-                using (var g = Graphics.FromImage(scaled))
+                using (Image raw = _assets.LoadImage(assetsRelPath))
                 {
-                    g.CompositingMode = CompositingMode.SourceCopy;
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.DrawImage(raw, new Rectangle(0, 0, surface.Width, surface.Height), 0, 0, raw.Width, raw.Height, GraphicsUnit.Pixel);
+                    scaled = new Bitmap(surface.Width, surface.Height, PixelFormat.Format32bppArgb);
+                    using (var g = Graphics.FromImage(scaled))
+                    {
+                        g.CompositingMode = CompositingMode.SourceCopy;
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(raw, new Rectangle(0, 0, surface.Width, surface.Height), 0, 0, raw.Width, raw.Height, GraphicsUnit.Pixel);
+                    }
                 }
-                _scaledCache.Clear();
-                _scaledCache[key] = scaled;
                 return scaled;
+            }
+            catch
+            {
+                if (scaled != null) { try { scaled.Dispose(); } catch { } }
+                return null;
             }
         }
 

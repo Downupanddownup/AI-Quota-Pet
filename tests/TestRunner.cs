@@ -44,6 +44,7 @@ namespace AiQuotaPet.Tests
                 RunGroup("CoreRaceAndLifecycle", delegate { TestCoreLifecycleAndRace(tempRoot); });
                 RunGroup("PreviewAndExtension", delegate { TestPreviewAndExtension(tempRoot); });
                 RunGroup("RenderAndHandles", delegate { TestRenderAndHandles(assetsDir); });
+                RunGroup("Fix01Regression", delegate { Fix01Tests.RunAll(Assert, tempRoot, assetsDir); });
             }
             catch (Exception ex)
             {

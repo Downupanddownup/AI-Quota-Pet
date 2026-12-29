@@ -27,6 +27,8 @@ namespace AiQuotaPet.Tools.ShotRunner
             string outDir = ArgValue(args, "--out", Path.Combine(Directory.GetCurrentDirectory(), "docs", "art-handoff", "screenshots"));
             string assetsDir = ArgValue(args, "--assets", Path.Combine(Directory.GetCurrentDirectory(), "out", "release", "assets"));
             bool live = Array.IndexOf(args, "--live") >= 0;
+            string orderArg = ArgValue(args, "--order", "normal");
+            string[] roleOrder = orderArg == "codex-first" ? new[] { "codex", "kimi" } : new[] { "kimi", "codex" };
             Directory.CreateDirectory(outDir);
 
             string tempSettings = Path.Combine(Path.GetTempPath(), "aiqp-shot-" + Guid.NewGuid().ToString("N"));
@@ -41,10 +43,14 @@ namespace AiQuotaPet.Tools.ShotRunner
                 var metricsSummary = new List<object>();
                 var files = new List<string>();
 
-                foreach (string role in new[] { "kimi", "codex" })
+                foreach (string role in roleOrder)
                 {
                     string roleDir = Path.Combine(outDir, role);
                     Directory.CreateDirectory(roleDir);
+                    // Reset preview/display state explicitly so iteration order never leaks between roles.
+                    core.ExitPreview();
+                    core.SetFlip(false);
+                    core.SetDockMode("right");
 
                     // 1. Real live read (when --live): let PetCore run its real pipeline and pump UI messages.
                     if (live)
@@ -71,7 +77,7 @@ namespace AiQuotaPet.Tools.ShotRunner
                         CharacterFrame lf = core.GetFrameSnapshot();
                         string liveName = "live_" + role + "_454_right.png";
                         string lp = Path.Combine(roleDir, liveName);
-                        SaveFrame(core, lp, 454, 1024, true, "right");
+                        SaveFrame(core, lp, 454, role, false);
                         files.Add(lp);
 
                         var entry = new Dictionary<string, object>();
@@ -91,7 +97,7 @@ namespace AiQuotaPet.Tools.ShotRunner
                         {
                             core.SetDockMode("left");
                             string leftP = Path.Combine(roleDir, "live_kimi_454_left_mirror.png");
-                            SaveFrame(core, leftP, 454, 1024, true, "left");
+                            SaveFrame(core, leftP, 454, role, false);
                             files.Add(leftP);
                             core.SetDockMode("right");
                         }
@@ -110,21 +116,21 @@ namespace AiQuotaPet.Tools.ShotRunner
                     var sheetFrames = new List<KeyValuePair<string, Bitmap>>();
                     foreach (var sc in scenarios)
                     {
-                        core.PreviewScenario(sc[0]);
+                        core.PreviewScenarioForAgent(role, sc[0]);
                         string fname = "preview_" + sc[0] + "_454_right.png";
                         string full = Path.Combine(roleDir, fname);
-                        SaveFrame(core, full, 454, 1024, true, "right");
+                        SaveFrame(core, full, 454, role, true);
                         files.Add(full);
-                        sheetFrames.Add(new KeyValuePair<string, Bitmap>(sc[1], RenderBitmap(core, 454, true)));
+                        sheetFrames.Add(new KeyValuePair<string, Bitmap>(sc[1], RenderBitmap(core, 454, role, true)));
                     }
                     WriteSheet(Path.Combine(outDir, role + "_sheet_5groups_dark_454.png"), "五组表现 454px（深色桌面背景）", sheetFrames, Color.FromArgb(255, 28, 34, 52), 3);
                     WriteSheet(Path.Combine(outDir, role + "_sheet_5groups_light_454.png"), "五组表现 454px（浅色桌面背景）", sheetFrames, Color.FromArgb(255, 236, 239, 244), 3);
 
                     // 3. Size / dock / mirror / partial / wallet coverage.
-                    core.PreviewScenario("stress_57_98");
+                    core.PreviewScenarioForAgent(role, "stress_57_98");
                     string stressName = "preview_stress_57_98_454_right.png";
                     string stressPath = Path.Combine(roleDir, stressName);
-                    SaveFrame(core, stressPath, 454, 1024, true, "right");
+                    SaveFrame(core, stressPath, 454, role, true);
                     files.Add(stressPath);
 
                     var sizeDockShots = new List<KeyValuePair<string, Bitmap>>();
@@ -134,32 +140,32 @@ namespace AiQuotaPet.Tools.ShotRunner
                         {
                             core.SetDockMode(dock);
                             string sp = Path.Combine(roleDir, "size_" + size + "_dock_" + dock + ".png");
-                            SaveFrame(core, sp, size, 1024, true, dock);
+                            SaveFrame(core, sp, size, role, true);
                             files.Add(sp);
-                            sizeDockShots.Add(new KeyValuePair<string, Bitmap>(size + "px " + (dock == "left" ? "左下" : "右下"), RenderBitmap(core, size, true)));
+                            sizeDockShots.Add(new KeyValuePair<string, Bitmap>(size + "px " + (dock == "left" ? "左下" : "右下"), RenderBitmap(core, size, role, true)));
                         }
                     }
                     WriteSheet(Path.Combine(outDir, role + "_sheet_sizes_docks.png"), "多尺寸与左右停靠（周剩余57% / 5小时已用98% 对照）", sizeDockShots, Color.FromArgb(255, 32, 38, 56), 2);
 
-                    core.PreviewScenario("partial_missing");
+                    core.PreviewScenarioForAgent(role, "partial_missing");
                     string pm = Path.Combine(roleDir, "preview_partial_missing_454_right.png");
-                    SaveFrame(core, pm, 454, 1024, true, "right");
+                    SaveFrame(core, pm, 454, role, true);
                     files.Add(pm);
 
                     if (role == "kimi")
                     {
-                        core.PreviewScenario("wallet");
+                        core.PreviewScenarioForAgent(role, "wallet");
                         string wp = Path.Combine(roleDir, "preview_wallet_454_right.png");
-                        SaveFrame(core, wp, 454, 1024, true, "right");
+                        SaveFrame(core, wp, 454, role, true);
                         files.Add(wp);
                     }
 
                     // Free placement & flip check.
                     core.SetDockMode("none");
-                    core.PreviewScenario("normal");
+                    core.PreviewScenarioForAgent(role, "normal");
                     core.SetFlip(true);
                     string fp = Path.Combine(roleDir, "preview_normal_454_free_flip.png");
-                    SaveFrame(core, fp, 454, 1024, true, "none");
+                    SaveFrame(core, fp, 454, role, true);
                     files.Add(fp);
                     core.SetFlip(false);
                     core.SetDockMode("right");
@@ -171,7 +177,9 @@ namespace AiQuotaPet.Tools.ShotRunner
 
                 report["generatedAt"] = DateTime.Now.ToString("o");
                 report["assetsDir"] = assetsDir;
+                report["settingsStorePathUsed"] = Path.Combine(tempSettings, "settings.json");
                 report["live"] = live;
+                report["order"] = orderArg;
                 report["liveMetrics"] = metricsSummary;
                 report["fileCount"] = files.Count;
                 report["files"] = files;
@@ -192,18 +200,22 @@ namespace AiQuotaPet.Tools.ShotRunner
             }
         }
 
-        private static void SaveFrame(PetCore core, string path, int sizePx, int logicalH, bool mirrorPolicyDefault, string dock)
+        private static void SaveFrame(PetCore core, string path, int sizePx, string expectedRole, bool mustBeTest)
         {
-            using (Bitmap bmp = RenderBitmap(core, sizePx, mirrorPolicyDefault))
+            using (Bitmap bmp = RenderBitmap(core, sizePx, expectedRole, mustBeTest))
             {
                 bmp.Save(path, ImageFormat.Png);
             }
         }
 
-        private static Bitmap RenderBitmap(PetCore core, int sizePx, bool mirrorPolicyDefault)
+        private static Bitmap RenderBitmap(PetCore core, int sizePx, string expectedRole, bool mustBeTest)
         {
             CharacterFrame f = core.GetFrameSnapshot();
-            int cw = f != null ? f.CanvasWidth : 1200;
+            if (f == null || f.AgentId != expectedRole)
+                throw new InvalidOperationException("ShotRunner role mismatch: expected " + expectedRole + ", actual frame.AgentId=" + (f != null ? f.AgentId : "null") + " path role check aborted");
+            if (mustBeTest && !f.IsTestMode)
+                throw new InvalidOperationException("ShotRunner expected preview TestMode frame for role " + expectedRole);
+            int cw = f.CanvasWidth;
             int ch = f != null ? f.CanvasHeight : 1100;
             int h = sizePx;
             int w = (int)Math.Round(h * (double)cw / ch);

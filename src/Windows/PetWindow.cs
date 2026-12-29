@@ -17,12 +17,19 @@ namespace AiQuotaPet.Windows
 
         private bool _dragging;
         private Point _dragCursorOffset;
-        private Point _dragStartCursor;
+
+        private bool _snapActive;
+        private Point _snapFrom;
+        private Point _snapTo;
+        private string _snapTargetCorner = "right";
+        private DateTime _snapStartedUtc;
+        private readonly Timer _snapTimer;
 
         public event Action<int, int> FreePositionCommitted;
         public event Action<string> DockModeCommitted;
         public event Action<Point> MenuRequested;
         public event Action DisplayConfigurationChanged;
+        public event Action SnapFinished;
 
         public PetWindow()
         {
@@ -36,6 +43,8 @@ namespace AiQuotaPet.Windows
             Width = 454;
             Height = 454;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            _snapTimer = new Timer { Interval = 15 };
+            _snapTimer.Tick += OnSnapTimerTick;
         }
 
         protected override CreateParams CreateParams
@@ -123,8 +132,26 @@ namespace AiQuotaPet.Windows
             finally { _bitmap.UnlockBits(bd); }
         }
 
+        public void ReassertTopmost()
+        {
+            if (IsHandleCreated && !IsDisposed) TopmostGuard.ReassertTopmostNoActivate(Handle);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            ReassertTopmost();
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (Visible) ReassertTopmost();
+        }
+
         public void ApplyDesktopLayout(int sizePx, int logicalWidth, int logicalHeight, string dockMode, int? freeX, int? freeY)
         {
+            CancelSnap();
             _dockMode = dockMode;
             int h = sizePx < 240 ? 240 : sizePx;
             int w = (int)Math.Round(h * (double)logicalWidth / Math.Max(1, logicalHeight));
@@ -133,24 +160,41 @@ namespace AiQuotaPet.Windows
             int x, y;
             if (dockMode == "left")
             {
-                x = wa.Left + 8;
-                y = wa.Bottom - h - 4;
+                var p = DockSnap.GetDockCornerPosition("left", w, h, wa);
+                x = p.X; y = p.Y;
             }
             else if (dockMode == "none")
             {
                 x = freeX.HasValue ? freeX.Value : wa.Right - w - 8;
                 y = freeY.HasValue ? freeY.Value : wa.Bottom - h - 4;
                 Rectangle curWa = Screen.FromRectangle(new Rectangle(x, y, w, h)).WorkingArea;
-                x = Clamp(x, curWa.Left, curWa.Right - w);
-                y = Clamp(y, curWa.Top, curWa.Bottom - h);
+                var p = DockSnap.ResolveFreeDropPosition(x, y, w, h, curWa);
+                x = p.X; y = p.Y;
             }
             else
             {
-                x = wa.Right - w - 8;
-                y = wa.Bottom - h - 4;
+                var p = DockSnap.GetDockCornerPosition("right", w, h, wa);
+                x = p.X; y = p.Y;
             }
 
             SetBounds(x, y, w, h);
+            ReassertTopmost();
+        }
+
+        public bool IsSnapping { get { return _snapActive; } }
+
+        private void CancelSnap()
+        {
+            _snapActive = false;
+            if (_snapTimer != null) _snapTimer.Stop();
+        }
+
+        private void MovePositionOnly(int x, int y)
+        {
+            if (IsHandleCreated && !IsDisposed)
+                Win32Native.SetWindowPos(Handle, IntPtr.Zero, x, y, 0, 0, Win32Native.SWP_NOSIZE | Win32Native.SWP_NOZORDER | Win32Native.SWP_NOACTIVATE);
+            else
+                Location = new Point(x, y);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -158,8 +202,8 @@ namespace AiQuotaPet.Windows
             base.OnMouseDown(e);
             if (e.Button == MouseButtons.Left)
             {
+                CancelSnap();
                 _dragging = true;
-                _dragStartCursor = Cursor.Position;
                 _dragCursorOffset = new Point(e.X, e.Y);
                 Capture = true;
             }
@@ -170,8 +214,8 @@ namespace AiQuotaPet.Windows
             base.OnMouseMove(e);
             if (_dragging)
             {
-                Point cur = Cursor.Position;
-                Location = new Point(cur.X - _dragCursorOffset.X, cur.Y - _dragCursorOffset.Y);
+                Point screenCursor = PointToScreen(new Point(e.X, e.Y));
+                MovePositionOnly(screenCursor.X - _dragCursorOffset.X, screenCursor.Y - _dragCursorOffset.Y);
             }
         }
 
@@ -185,19 +229,18 @@ namespace AiQuotaPet.Windows
                 if (_dockMode == "none")
                 {
                     Rectangle curWa = Screen.FromRectangle(Bounds).WorkingArea;
-                    int nx = Clamp(Left, curWa.Left, curWa.Right - Width);
-                    int ny = Clamp(Top, curWa.Top, curWa.Bottom - Height);
-                    Location = new Point(nx, ny);
+                    var p = DockSnap.ResolveFreeDropPosition(Left, Top, Width, Height, curWa);
+                    MovePositionOnly(p.X, p.Y);
                     var fh = FreePositionCommitted;
                     if (fh != null) fh(Left, Top);
+                    ReassertTopmost();
                 }
                 else
                 {
                     Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-                    Point center = new Point(Left + Width / 2, Top + Height / 2);
-                    string target = center.X < wa.Left + wa.Width / 2 ? "left" : "right";
-                    var dh = DockModeCommitted;
-                    if (dh != null) dh(target);
+                    string target = DockSnap.ResolveDropTarget(_dockMode, Left, Top, Width, Height, wa);
+                    _dockMode = target;
+                    BeginSmoothSnap(target, DockSnap.GetDockCornerPosition(target, Width, Height, wa));
                 }
             }
             else if (e.Button == MouseButtons.Right)
@@ -205,6 +248,51 @@ namespace AiQuotaPet.Windows
                 var mh = MenuRequested;
                 if (mh != null) mh(PointToScreen(e.Location));
             }
+        }
+
+        private void BeginSmoothSnap(string targetCorner, Point targetPos)
+        {
+            _snapTargetCorner = targetCorner;
+            _snapFrom = new Point(Left, Top);
+            _snapTo = targetPos;
+            _snapStartedUtc = DateTime.UtcNow;
+            _snapActive = true;
+
+            // Notify Core first while IsSnapping is already true so reentrant layout callbacks skip mid-snap jumps.
+            var dh = DockModeCommitted;
+            if (dh != null) dh(targetCorner);
+
+            if (Math.Abs(_snapFrom.X - _snapTo.X) < 1 && Math.Abs(_snapFrom.Y - _snapTo.Y) < 1)
+            {
+                CompleteSnap();
+                return;
+            }
+            _snapTimer.Stop();
+            _snapTimer.Start();
+        }
+
+        private void OnSnapTimerTick(object sender, EventArgs e)
+        {
+            if (!_snapActive) { _snapTimer.Stop(); return; }
+            double elapsedMs = (DateTime.UtcNow - _snapStartedUtc).TotalMilliseconds;
+            double t = elapsedMs / 160.0;
+            if (t >= 1.0)
+            {
+                CompleteSnap();
+                return;
+            }
+            var p = DockSnap.InterpolateCubicEaseOut(_snapFrom, _snapTo, t);
+            MovePositionOnly(p.X, p.Y);
+        }
+
+        private void CompleteSnap()
+        {
+            _snapTimer.Stop();
+            MovePositionOnly(_snapTo.X, _snapTo.Y);
+            _snapActive = false;
+            ReassertTopmost();
+            var sh = SnapFinished;
+            if (sh != null) sh();
         }
 
         private static int Clamp(int v, int min, int max)
@@ -238,6 +326,7 @@ namespace AiQuotaPet.Windows
         {
             if (disposing)
             {
+                if (_snapTimer != null) { _snapTimer.Stop(); _snapTimer.Dispose(); }
                 if (_surface != null) { _surface.DisposeGraphics(); _surface = null; }
                 if (_bitmap != null) { _bitmap.Dispose(); _bitmap = null; }
                 _layerRenderer.Dispose();

@@ -672,12 +672,32 @@ namespace AiQuotaPet.Core
 
         public void PreviewScenario(string scenarioId)
         {
+            PreviewScenarioCore(scenarioId, null);
+        }
+
+        public void PreviewScenarioForAgent(string agentId, string scenarioId)
+        {
+            if (string.IsNullOrEmpty(agentId)) throw new ArgumentException("agentId required", "agentId");
+            PreviewScenarioCore(scenarioId, agentId);
+        }
+
+        private void PreviewScenarioCore(string scenarioId, string explicitAgentId)
+        {
             lock (_gate)
             {
-                string target = !string.IsNullOrEmpty(_currentAgentId) ? _currentAgentId : null;
-                if (target == null) foreach (var d in GetEnabledDescriptorsNoLock()) { target = d.Id; break; }
-                if (target == null) foreach (var m in _modules) { target = m.Describe().Id; break; }
-                if (target == null) return;
+                string target;
+                if (!string.IsNullOrEmpty(explicitAgentId))
+                {
+                    if (!_slots.ContainsKey(explicitAgentId)) throw new ArgumentException("Unknown preview agent: " + explicitAgentId, "explicitAgentId");
+                    target = explicitAgentId;
+                }
+                else
+                {
+                    target = !string.IsNullOrEmpty(_currentAgentId) ? _currentAgentId : null;
+                    if (target == null) foreach (var d in GetEnabledDescriptorsNoLock()) { target = d.Id; break; }
+                    if (target == null) foreach (var m in _modules) { target = m.Describe().Id; break; }
+                    if (target == null) return;
+                }
 
                 _previewActive = true;
                 _previewAgentId = target;
