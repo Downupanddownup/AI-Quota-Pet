@@ -1,4 +1,5 @@
 * text=auto
+*.png binary
 *.cmd -text
 *.bat -text
 *.ps1 text eol=crlf

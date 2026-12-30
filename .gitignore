@@ -23,3 +23,7 @@ kimi_code_key.txt
 # 5. Windows 系统垃圾文件
 Thumbs.db
 Desktop.ini
+
+# 6. 素材草稿与自动审查报告目录（保留本机文件，不入库）
+/need/基础信息/素材草稿/
+/need/codex龙年布局改造/CodeReview_*/
