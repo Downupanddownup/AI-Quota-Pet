@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.IO;
 using AiQuotaPet.Contracts;
 using AiQuotaPet.Presentation;
 using AiQuotaPet.Storage;
@@ -12,20 +13,31 @@ namespace AiQuotaPet.Agents.Codex.View
     public sealed class CodexPlaceholderView : ICharacterView, IResourceReleasable, IMirrorPolicy, IActionTiming, ICanvasLayoutInfo
     {
         private readonly IAssetSource _assets;
-        private readonly CharacterLayout _layout;
+        private CharacterLayout _layout;
+        private bool _useHandheldBoard;
+        private string _layoutFallbackReason = "";
+        private string _lastDockSide = "right";
         private readonly Dictionary<string, Bitmap> _scaledCache = new Dictionary<string, Bitmap>();
+        private readonly CodexPanelRenderer _panelRenderer = new CodexPanelRenderer();
 
         public CodexPlaceholderView(IAssetSource assets)
         {
             _assets = assets;
-            _layout = LayoutLoader.LoadFromFile(assets.ResolvePath("codex/default/layout.json"));
+            _layout = LoadLayout(assets, out _useHandheldBoard, out _layoutFallbackReason);
         }
 
         public CharacterLayout Layout { get { return _layout; } }
+        public bool UseHandheldBoard { get { return _useHandheldBoard; } }
+        public string LayoutFallbackReason { get { return _layoutFallbackReason; } }
         public int LayoutCanvasWidth { get { return _layout.CanvasWidth; } }
         public int LayoutCanvasHeight { get { return _layout.CanvasHeight; } }
 
-        public bool ResolveMirror(string dockMode, bool flipExtra) { return flipExtra; }
+        public bool ResolveMirror(string dockMode, bool flipExtra)
+        {
+            if (!_useHandheldBoard) return flipExtra;
+            if (dockMode == "left" || dockMode == "right") _lastDockSide = dockMode;
+            return (_lastDockSide == "left") ^ flipExtra;
+        }
 
         public int GetActionDurationMs(ShortActionKind kind)
         {
@@ -43,6 +55,47 @@ namespace AiQuotaPet.Agents.Codex.View
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+
+            if (_useHandheldBoard)
+            {
+                float hsx = surface.Width / (float)_layout.CanvasWidth;
+                float hsy = surface.Height / (float)_layout.CanvasHeight;
+                float hox, hoy;
+                ResolveHandheldOffset(frame, hsx, hsy, out hox, out hoy);
+                string hRel = _layout.ImageForGroup(frame.State, frame.ShortAction);
+                Bitmap hSprite = GetScaledSprite(hRel, surface);
+                if (hSprite != null)
+                {
+                    var hState = g.Save();
+                    if (frame.Mirror)
+                    {
+                        g.TranslateTransform(hox + surface.Width, hoy);
+                        g.ScaleTransform(-1f, 1f);
+                        g.DrawImage(hSprite, 0, 0, surface.Width, surface.Height);
+                    }
+                    else
+                    {
+                        g.DrawImage(hSprite, new RectangleF(hox, hoy, surface.Width, surface.Height));
+                    }
+                    g.Restore(hState);
+
+                    List<Vec2> quad = _layout.Quads["panel"];
+                    PointF[] screenQuad = new PointF[4];
+                    for (int i = 0; i < 4; i++)
+                    {
+                        float lx = frame.Mirror ? _layout.CanvasWidth - quad[i].X : quad[i].X;
+                        screenQuad[i] = new PointF(lx * hsx + hox, quad[i].Y * hsy + hoy);
+                    }
+                    _panelRenderer.Draw(g, _layout, frame, screenQuad, hsx, hsy, hox, hoy);
+                    if (frame.IsTestMode) DrawHandheldTestBadge(g, surface, hsx, hsy);
+                    return;
+                }
+
+                _useHandheldBoard = false;
+                _layoutFallbackReason = "handheld_image_unavailable_restore_placeholder_layout";
+                _layout = CreateLegacyPlaceholderLayout();
+                ReleaseScaledCache();
+            }
 
             float sx = surface.Width / (float)_layout.CanvasWidth;
             float sy = surface.Height / (float)_layout.CanvasHeight;
@@ -84,6 +137,127 @@ namespace AiQuotaPet.Agents.Codex.View
             if (frame.IsTestMode) DrawTestBadge(g, surface, sx, sy);
         }
 
+        private void ResolveHandheldOffset(CharacterFrame frame, float sx, float sy, out float ox, out float oy)
+        {
+            ox = 0; oy = 0;
+            ActionSpec spec = null;
+            if (frame.ShortAction == ShortActionKind.Enter)
+            {
+                if (_layout.Actions != null) _layout.Actions.TryGetValue("enter", out spec);
+                float offY = spec != null ? spec.OffsetY : -36f;
+                float offX = spec != null ? spec.OffsetX : 0f;
+                float p = Clamp01(frame.ActionProgress);
+                float ease = 1f - (float)Math.Pow(1.0 - p, 3);
+                float remain = 1f - ease;
+                ox = offX * remain * sx;
+                oy = offY * remain * sy;
+            }
+            else if (frame.ShortAction == ShortActionKind.Consume)
+            {
+                if (_layout.Actions != null) _layout.Actions.TryGetValue("consume", out spec);
+                float offX = spec != null ? spec.OffsetX : 14f;
+                float p = Clamp01(frame.ActionProgress);
+                float wave = (float)Math.Sin(p * Math.PI * 4.0) * (1f - p);
+                ox = wave * offX * sx;
+            }
+        }
+
+        private static CharacterLayout LoadLayout(IAssetSource assets, out bool useHandheld, out string reason)
+        {
+            useHandheld = false;
+            reason = "";
+            CharacterLayout loaded;
+            try
+            {
+                loaded = LayoutLoader.LoadFromFile(assets.ResolvePath("codex/default/layout.json"));
+            }
+            catch (Exception ex)
+            {
+                reason = "layout_load_failed:" + ex.GetType().Name;
+                return CreateLegacyPlaceholderLayout();
+            }
+
+            var errors = LayoutLoader.Validate(loaded, "codex", null);
+            if (errors.Count > 0)
+            {
+                reason = "layout_invalid:" + string.Join(",", new List<string>(errors).ToArray());
+                return CreateLegacyPlaceholderLayout();
+            }
+
+            List<Vec2> quad;
+            bool hasPanel = loaded.Quads != null && loaded.Quads.TryGetValue("panel", out quad)
+                && quad != null && quad.Count == 4 && loaded.Ring != null;
+            if (!hasPanel)
+            {
+                if (HasCompleteLegacyRegions(loaded)) return loaded;
+                reason = "layout_incomplete_use_placeholder";
+                return CreateLegacyPlaceholderLayout();
+            }
+
+            if (!CanDecode(assets, loaded.FallbackImage) && !CanDecode(assets, loaded.Images["normal"]))
+            {
+                reason = "handheld_no_usable_image";
+                return CreateLegacyPlaceholderLayout();
+            }
+
+            useHandheld = true;
+            return loaded;
+        }
+
+        private static bool HasCompleteLegacyRegions(CharacterLayout layout)
+        {
+            return layout.Regions != null
+                && layout.Regions.ContainsKey("long_used") && layout.Regions["long_used"] != null
+                && layout.Regions.ContainsKey("long_remaining") && layout.Regions["long_remaining"] != null
+                && layout.Regions.ContainsKey("short_used") && layout.Regions["short_used"] != null;
+        }
+
+        private static bool CanDecode(IAssetSource assets, string relImage)
+        {
+            if (string.IsNullOrEmpty(relImage)) return false;
+            try
+            {
+                using (Image img = assets.LoadImage("codex/default/" + relImage)) return img != null && img.Width > 0;
+            }
+            catch { return false; }
+        }
+
+        public static CharacterLayout CreateLegacyPlaceholderLayout()
+        {
+            return new CharacterLayout
+            {
+                FormatVersion = 1,
+                AgentId = "codex",
+                CanvasWidth = 1200,
+                CanvasHeight = 1100,
+                PivotX = 600,
+                PivotY = 1080,
+                MirrorCharacters = false,
+                FallbackImage = "images/placeholder.png",
+                Images = new Dictionary<string, string>
+                {
+                    { "normal", "images/placeholder.png" },
+                    { "low", "images/placeholder.png" },
+                    { "offline", "images/placeholder.png" },
+                    { "enter", "images/placeholder.png" },
+                    { "consume", "images/placeholder.png" }
+                },
+                Regions = new Dictionary<string, LayoutRect>
+                {
+                    { "long_used", new LayoutRect(70, 840, 320, 190) },
+                    { "long_remaining", new LayoutRect(440, 840, 320, 190) },
+                    { "short_used", new LayoutRect(810, 840, 320, 190) }
+                },
+                Quads = new Dictionary<string, List<Vec2>>(),
+                Ring = null,
+                Actions = new Dictionary<string, ActionSpec>
+                {
+                    { "enter", new ActionSpec { DurationMs = 680, OffsetX = 0, OffsetY = -36, ScaleDelta = 0 } },
+                    { "consume", new ActionSpec { DurationMs = 860, OffsetX = 14, OffsetY = 0, ScaleDelta = 0 } }
+                }
+            };
+        }
+
         private Bitmap GetScaledSprite(string relImage, IDrawSurface surface)
         {
             string fullRel = "codex/default/" + relImage;
@@ -96,8 +270,7 @@ namespace AiQuotaPet.Agents.Codex.View
                 scaled = TryCreateScaled("codex/default/" + _layout.FallbackImage, surface);
             if (scaled == null) return null;
 
-            foreach (var kv in _scaledCache) kv.Value.Dispose();
-            _scaledCache.Clear();
+            ReleaseScaledCache();
             _scaledCache[key] = scaled;
             return scaled;
         }
@@ -216,6 +389,15 @@ namespace AiQuotaPet.Agents.Codex.View
             return "5小时已用";
         }
 
+        private static void DrawHandheldTestBadge(Graphics g, IDrawSurface s, float sx, float sy)
+        {
+            float w = 136 * sx, h = 62 * sy, x = s.Width - w - 24 * sx, y = 20 * sy;
+            using (var p = DrawUtil.RoundRect(x, y, w, h, h / 2)) using (var b = new SolidBrush(Color.FromArgb(240, 255, 193, 7)))
+                g.FillPath(b, p);
+            using (var f = new Font("Microsoft YaHei UI", 32 * sy, FontStyle.Bold, GraphicsUnit.Pixel))
+                DrawUtil.TextCenter(g, "测试", f, Color.FromArgb(255, 30, 32, 40), new RectangleF(x, y, w, h));
+        }
+
         private static void DrawTestBadge(Graphics g, IDrawSurface s, float sx, float sy)
         {
             float w = 110 * sx, h = 46 * sy, x = s.Width - w - 28 * sx, y = 22 * sy;
@@ -227,12 +409,22 @@ namespace AiQuotaPet.Agents.Codex.View
 
         private static float Clamp01(float v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
 
-        public void ReleaseHeavyResources()
+        private void ReleaseScaledCache()
         {
             foreach (var kv in _scaledCache) kv.Value.Dispose();
             _scaledCache.Clear();
         }
 
-        public void Dispose() { ReleaseHeavyResources(); }
+        public void ReleaseHeavyResources()
+        {
+            ReleaseScaledCache();
+            _panelRenderer.ReleaseHeavyResources();
+        }
+
+        public void Dispose()
+        {
+            ReleaseHeavyResources();
+            _panelRenderer.Dispose();
+        }
     }
 }

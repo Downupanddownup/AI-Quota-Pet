@@ -45,6 +45,7 @@ namespace AiQuotaPet.Tests
                 RunGroup("PreviewAndExtension", delegate { TestPreviewAndExtension(tempRoot); });
                 RunGroup("RenderAndHandles", delegate { TestRenderAndHandles(assetsDir); });
                 RunGroup("Fix01Regression", delegate { Fix01Tests.RunAll(Assert, tempRoot, assetsDir); });
+                RunGroup("CodexHandheldBoard", delegate { CodexHandheldTests.RunAll(Assert, tempRoot, assetsDir); });
             }
             catch (Exception ex)
             {
@@ -255,10 +256,22 @@ namespace AiQuotaPet.Tests
             }
 
             var cl = LayoutLoader.LoadFromFile(Path.Combine(assetsDir, "codex", "default", "layout.json"));
-            var r1 = cl.Regions["long_used"].ToRectangle();
-            var r2 = cl.Regions["long_remaining"].ToRectangle();
-            var r3 = cl.Regions["short_used"].ToRectangle();
-            Assert(!r1.IntersectsWith(r2) && !r1.IntersectsWith(r3) && !r2.IntersectsWith(r3), "Codex three metric regions do not overlap each other");
+            if (cl.Quads != null && cl.Quads.ContainsKey("panel"))
+            {
+                Assert(cl.Regions.Count == 0 && cl.Ring != null, "Codex handheld layout uses panel+ring and empty Regions");
+            }
+            else
+            {
+                var r1 = cl.Regions["long_used"].ToRectangle();
+                var r2 = cl.Regions["long_remaining"].ToRectangle();
+                var r3 = cl.Regions["short_used"].ToRectangle();
+                Assert(!r1.IntersectsWith(r2) && !r1.IntersectsWith(r3) && !r2.IntersectsWith(r3), "Codex three metric regions do not overlap each other");
+            }
+            var legacyCheck = AiQuotaPet.Agents.Codex.View.CodexPlaceholderView.CreateLegacyPlaceholderLayout();
+            var lr1 = legacyCheck.Regions["long_used"].ToRectangle();
+            var lr2 = legacyCheck.Regions["long_remaining"].ToRectangle();
+            var lr3 = legacyCheck.Regions["short_used"].ToRectangle();
+            Assert(!lr1.IntersectsWith(lr2) && !lr1.IntersectsWith(lr3) && !lr2.IntersectsWith(lr3) && LayoutLoader.Validate(legacyCheck, "codex", null).Count == 0, "Codex legacy fallback layout regions valid and non-overlapping");
 
             var catalog = AiQuotaPet.App.AgentCatalog.CreateModules(10, true);
             var ids = new HashSet<string>();

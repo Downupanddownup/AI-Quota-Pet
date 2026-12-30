@@ -1,28 +1,9 @@
 {
-  "FormatVersion": 1,
-  "AgentId": "codex",
-  "CanvasWidth": 1200,
-  "CanvasHeight": 1100,
-  "PivotX": 600,
-  "PivotY": 1080,
-  "MirrorCharacters": false,
-  "FallbackImage": "images/placeholder.png",
-  "Images": {
-    "normal": "images/placeholder.png",
-    "low": "images/placeholder.png",
-    "offline": "images/placeholder.png",
-    "enter": "images/placeholder.png",
-    "consume": "images/placeholder.png"
-  },
-  "Regions": {
-    "long_used": { "X": 70, "Y": 840, "W": 320, "H": 190 },
-    "long_remaining": { "X": 440, "Y": 840, "W": 320, "H": 190 },
-    "short_used": { "X": 810, "Y": 840, "W": 320, "H": 190 }
-  },
-  "Quads": {},
-  "Ring": null,
-  "Actions": {
-    "enter": { "DurationMs": 680, "OffsetX": 0, "OffsetY": -36, "ScaleDelta": 0 },
-    "consume": { "DurationMs": 860, "OffsetX": 14, "OffsetY": 0, "ScaleDelta": 0 }
-  }
+ "FormatVersion":1,"AgentId":"codex","CanvasWidth":1717,"CanvasHeight":1373,
+ "PivotX":858.5,"PivotY":1373,"MirrorCharacters":false,
+ "Images":{"normal":"images/normal.png","enter":"images/normal.png","low":"images/low.png","offline":"images/offline.png","consume":"images/consume.png"},
+ "FallbackImage":"images/fallback.png","Regions":{},
+ "Quads":{"panel":[{"X":718,"Y":844},{"X":1056,"Y":806},{"X":1080,"Y":1011},{"X":742,"Y":1049}]},
+ "Ring":{"Cx":1511,"Cy":221,"Radius":151,"StrokeWidth":13},
+ "Actions":{"enter":{"DurationMs":680,"OffsetX":0,"OffsetY":-36,"ScaleDelta":0},"consume":{"DurationMs":860,"OffsetX":14,"OffsetY":0,"ScaleDelta":0}}
 }

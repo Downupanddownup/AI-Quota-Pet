@@ -88,6 +88,7 @@ namespace AiQuotaPet.Core
         private DateTime _previewTimelineStartUtc;
         private DateTime _previewActionStartedUtc;
         private string _previewDeltaText = "";
+        private bool _previewStale;
         private List<PreviewStep> _previewSteps = new List<PreviewStep>();
 
         public bool AutoRefreshEnabled { get; set; }
@@ -709,6 +710,7 @@ namespace AiQuotaPet.Core
                 _previewFreeze = false;
                 _previewFreezeProgress = 0.4f;
                 _previewDeltaText = "";
+                _previewStale = false;
 
                 switch (scenarioId)
                 {
@@ -756,6 +758,31 @@ namespace AiQuotaPet.Core
                         SetPreviewSnapshotNoLock(0, 31, false, false, null);
                         var lm = _previewSnapshot.GetMetric("long_used"); if (lm != null) { lm.Value = null; lm.Status = MetricStatus.Missing; }
                         var rm = _previewSnapshot.GetMetric("long_remaining"); if (rm != null) { rm.Value = null; rm.Status = MetricStatus.Missing; }
+                        break;
+                    case "short_missing":
+                        SetPreviewSnapshotNoLock(43, 31, false, false, null);
+                        var sm = _previewSnapshot.GetMetric("short_used"); if (sm != null) { sm.Value = null; sm.Status = MetricStatus.Missing; }
+                        break;
+                    case "precision":
+                        SetPreviewSnapshotNoLock(99.99, 0.01, false, false, null);
+                        break;
+                    case "short_exhausted":
+                        SetPreviewSnapshotNoLock(43, 100, false, false, null);
+                        break;
+                    case "long_exhausted":
+                        SetPreviewSnapshotNoLock(100, 31, false, false, null);
+                        break;
+                    case "dual_alert":
+                        SetPreviewSnapshotNoLock(92, 98, false, false, null);
+                        break;
+                    case "not_logged_in":
+                        SetPreviewSnapshotNoLock(0, 0, true, false, null);
+                        _previewSnapshot.Status = SnapshotStatus.NotLoggedIn;
+                        break;
+                    case "stale_last":
+                        SetPreviewSnapshotNoLock(43, 31, false, false, null);
+                        foreach (var pm in _previewSnapshot.Metrics) pm.Status = MetricStatus.Stale;
+                        _previewStale = true;
                         break;
                     case "consume_to_exhausted":
                         SetPreviewSnapshotNoLock(43, 91, false, false, "short_used");
@@ -924,7 +951,7 @@ namespace AiQuotaPet.Core
                     ActionProgress = progress,
                     ActionDeltaText = _previewDeltaText,
                     IsUpdating = false,
-                    IsStale = false,
+                    IsStale = _previewStale,
                     IsExhaustedExplicit = _previewExhausted,
                     Mirror = mirror,
                     CanvasWidth = cw,
