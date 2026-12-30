@@ -137,6 +137,20 @@ namespace AiQuotaPet.Tests
             Assert(cs.GetMetric("long_used").Value.Value == 18 && cs.GetMetric("long_remaining").Value.Value == 82 && cs.GetMetric("short_used").Value.Value == 28, "reversed primary/secondary order classified by duration, model pool ignored");
             Assert(cs.Status == SnapshotStatus.Ok && cs.ScopeKey.Contains("plus") && cs.ScopeKey.Contains("codex"), "codex plus scope recorded");
 
+            var jsSer = new JavaScriptSerializer();
+            Func<int, double, string> LongLabelJson = delegate(int mins, double used)
+            {
+                return "{\"rateLimits\":{\"limitId\":\"codex\",\"planType\":\"plus\",\"primary\":{\"windowDurationMins\":" + mins.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\"usedPercent\":" + used.ToString(System.Globalization.CultureInfo.InvariantCulture) + "},\"secondary\":{\"windowDurationMins\":300,\"usedPercent\":20}}}";
+            };
+            Assert(CodexRateLimitsParser.Parse(jsSer.Deserialize<Dictionary<string, object>>(LongLabelJson(2160, 95))).GetMetric("long_used").Label == "36小时已用", "2160min long period label converts to 36小时已用 instead of 2160小时已用");
+            var l2160 = CodexRateLimitsParser.Parse(jsSer.Deserialize<Dictionary<string, object>>(LongLabelJson(2160, 95)));
+            Assert(l2160.GetMetric("long_remaining").Label == "36小时剩余" && l2160.GetMetric("long_used").PeriodMinutes == 2160, "2160min remaining label and PeriodMinutes match long period");
+            Assert(CodexRateLimitsParser.Parse(jsSer.Deserialize<Dictionary<string, object>>(LongLabelJson(10080, 10))).GetMetric("long_used").Label == "周已用"
+                && CodexRateLimitsParser.Parse(jsSer.Deserialize<Dictionary<string, object>>(LongLabelJson(1440, 10))).GetMetric("long_used").Label == "1天已用"
+                && CodexRateLimitsParser.Parse(jsSer.Deserialize<Dictionary<string, object>>(LongLabelJson(4320, 10))).GetMetric("long_used").Label == "3天已用"
+                && CodexRateLimitsParser.Parse(jsSer.Deserialize<Dictionary<string, object>>(LongLabelJson(1500, 10))).GetMetric("long_used").Label == "25小时已用"
+                && CodexRateLimitsParser.Parse(jsSer.Deserialize<Dictionary<string, object>>(LongLabelJson(1501, 10))).GetMetric("long_used").Label == "25小时1分已用", "long period label rules keep 周/整天 unchanged and format non-hour multiples accurately");
+
             // Missing one period -> Partial, missing metric null not 0.
             string partialJson = "{\"rateLimits\":{\"limitId\":\"codex\",\"planType\":\"plus\",\"primary\":{\"windowDurationMins\":300,\"usedPercent\":31,\"resetsAt\":1798565573}}}";
             var csp = CodexRateLimitsParser.Parse(new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(partialJson));

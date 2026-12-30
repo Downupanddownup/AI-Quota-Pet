@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Web.Script.Serialization;
+using AiQuotaPet.Agents.Codex.Data;
+using AiQuotaPet.Agents.Codex.Policy;
 using AiQuotaPet.Agents.Codex.View;
 using AiQuotaPet.App;
 using AiQuotaPet.Contracts;
@@ -151,6 +154,22 @@ namespace AiQuotaPet.Tests
             longDay.Snapshot.GetMetric("long_used").Status = MetricStatus.Missing;
             var ldcMiss = CodexPanelRenderer.BuildContent(longDay);
             c(ldc.LeftLabel == "日已用%" && ldc.RightLabel == "日剩余%" && ldc.Footer == "日偏紧" && ldcEx.Footer == "日已耗尽" && ldcMiss.Footer.Contains("日缺数据"), "daily long period titles and footer alert/exhaust/missing use 日 instead of 周");
+
+            // End-to-end: raw JSON -> CodexRateLimitsParser -> CodexQuotaPolicy -> panel & footer content.
+            var serializer = new JavaScriptSerializer();
+            var raw2160 = serializer.Deserialize<Dictionary<string, object>>("{\"rateLimits\":{\"limitId\":\"codex\",\"planType\":\"plus\",\"primary\":{\"windowDurationMins\":2160,\"usedPercent\":95,\"resetsAt\":1799114060},\"secondary\":{\"windowDurationMins\":300,\"usedPercent\":42,\"resetsAt\":1798565573}}}");
+            var snap2160 = CodexRateLimitsParser.Parse(raw2160);
+            var policy2160 = new CodexQuotaPolicy(10.0);
+            var dec2160 = policy2160.Evaluate(null, snap2160);
+            var frame2160 = new CharacterFrame { Snapshot = snap2160, State = dec2160.State, AttentionKeys = new List<string>(dec2160.AttentionKeys), ShortAction = ShortActionKind.None };
+            var fc2160 = CodexPanelRenderer.BuildContent(frame2160);
+            c(fc2160.LeftLabel == "36小时已用%" && fc2160.RightLabel == "36小时剩余%" && fc2160.LeftValue == "95" && fc2160.RightValue == "5" && fc2160.Footer == "36小时偏紧" && fc2160.LeftAttention,
+                "raw 2160min JSON through parser+policy renders 36小时 titles and 36小时偏紧 footer");
+            var raw2160ex = serializer.Deserialize<Dictionary<string, object>>("{\"rateLimits\":{\"limitId\":\"codex\",\"planType\":\"plus\",\"primary\":{\"windowDurationMins\":2160,\"usedPercent\":100,\"resetsAt\":1799114060},\"secondary\":{\"windowDurationMins\":300,\"usedPercent\":42,\"resetsAt\":1798565573}}}");
+            var snap2160ex = CodexRateLimitsParser.Parse(raw2160ex);
+            var dec2160ex = policy2160.Evaluate(null, snap2160ex);
+            var fc2160ex = CodexPanelRenderer.BuildContent(new CharacterFrame { Snapshot = snap2160ex, State = dec2160ex.State, AttentionKeys = new List<string>(dec2160ex.AttentionKeys), ShortAction = ShortActionKind.None });
+            c(dec2160ex.State == SustainedState.Exhausted && fc2160ex.Footer == "36小时已耗尽" && fc2160ex.RightValue == "0", "raw 2160min exhaustion JSON renders 36小时已耗尽 footer");
         }
 
         private static void TestViewAndFallback(Action<bool, string> c, PetCore core, string root, string assetsDir, CharacterLayout layout)

@@ -61,7 +61,7 @@ namespace AiQuotaPet.Agents.Codex.Data
                 else
                 {
                     if (longUsed != null) continue;
-                    string prefix = duration == 10080 ? "周" : (duration % 1440 == 0 ? (duration / 1440).ToString(CultureInfo.InvariantCulture) + "天" : duration.ToString(CultureInfo.InvariantCulture) + "小时");
+                    string prefix = FormatLongPeriodPrefix(duration);
                     longUsed = MakeMetric("long_used", prefix + "已用", used, "used", duration, resetUtc);
                 }
             }
@@ -144,6 +144,15 @@ namespace AiQuotaPet.Agents.Codex.Data
                 if (d != null) list.Add(d);
             }
             return list;
+        }
+
+        private static string FormatLongPeriodPrefix(int durationMinutes)
+        {
+            if (durationMinutes == 10080) return "周";
+            if (durationMinutes % 1440 == 0) return (durationMinutes / 1440).ToString(CultureInfo.InvariantCulture) + "天";
+            if (durationMinutes % 60 == 0) return (durationMinutes / 60).ToString(CultureInfo.InvariantCulture) + "小时";
+            return (durationMinutes / 60).ToString(CultureInfo.InvariantCulture) + "小时"
+                + (durationMinutes % 60).ToString(CultureInfo.InvariantCulture) + "分";
         }
 
         private static MetricValue MakeMetric(string key, string label, double? used, string kind, int period, DateTime? reset)
