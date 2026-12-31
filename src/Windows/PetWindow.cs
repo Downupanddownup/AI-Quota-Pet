@@ -88,12 +88,14 @@ namespace AiQuotaPet.Windows
 
         private bool IsHitSolid(Point local)
         {
-            if (_bitmap == null || local.X < 0 || local.Y < 0 || local.X >= Width || local.Y >= Height) return false;
+            if (_bitmap == null || local.X < 0 || local.Y < 0 || local.X >= _bitmap.Width || local.Y >= _bitmap.Height) return false;
             int w = _bitmap.Width;
             int idx = local.Y * w + local.X;
             if (idx < 0 || idx >= _alphaMap.Length) return false;
             return _alphaMap[idx] > 18;
         }
+
+        public int RenderCount { get; private set; }
 
         public void RenderFrame(Action<IDrawSurface> drawAction)
         {
@@ -103,6 +105,7 @@ namespace AiQuotaPet.Windows
             drawAction(_surface);
             _layerRenderer.Push(_bitmap, Handle);
             RebuildAlphaMap();
+            RenderCount++;
         }
 
         private void EnsureBuffers(int w, int h)
@@ -186,6 +189,17 @@ namespace AiQuotaPet.Windows
             _dockMode = dockMode;
             SetBounds(x, y, w, h);
             ReassertTopmost();
+        }
+
+        public void RenderFrameAt(System.Drawing.Rectangle targetScreenRect, string dockMode, Action<IDrawSurface> drawAction)
+        {
+            if (IsDisposed || !IsHandleCreated || targetScreenRect.Width <= 0 || targetScreenRect.Height <= 0) return;
+            _dockMode = dockMode;
+            EnsureBuffers(targetScreenRect.Width, targetScreenRect.Height);
+            _surface.Clear();
+            drawAction(_surface);
+            _layerRenderer.PushAt(_bitmap, Handle, targetScreenRect);
+            RebuildAlphaMap();
         }
 
         public bool IsSnapping { get { return _snapActive; } }

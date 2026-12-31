@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Diagnostics;
+using System.Drawing.Imaging;
 using System.Windows.Forms;
 using AiQuotaPet.Contracts;
 using AiQuotaPet.Core;
@@ -24,8 +26,27 @@ namespace AiQuotaPet.App
         private IntPtr _lastAppForegroundHwnd = IntPtr.Zero;
         private bool _exiting;
         private DateTime _nextTopmostCheckUtc = DateTime.MinValue;
+        private string _displayedAgentId;
+        private bool _transitionActive;
+        private string _transitionTargetAgentId;
+        private readonly Stopwatch _transitionClock = new Stopwatch();
+        private Bitmap _transOldBitmap;
+        private Rectangle _transOldScreenRect;
+        private Rectangle _transTargetRect;
+        private Bitmap _transTargetBitmap;
+        private DrawSurface _transTargetSurface;
+        private Timer _transitionTimer;
+        private int _transFrameCount;
+        private double _transPrepMs;
+        private DateTime _transStartedUtc;
+        private double _transFinalDurationMs;
+        private bool _transLastCompletedNaturally;
 
-        public PetApplicationContext(string settingsDir, bool codexPersistentSession)
+        public PetApplicationContext(string settingsDir, bool codexPersistentSession) : this(settingsDir, codexPersistentSession, null, null, true)
+        {
+        }
+
+        public PetApplicationContext(string settingsDir, bool codexPersistentSession, string assetsDirOverride, IEnumerable<IAgentModule> modulesOverride, bool startForegroundMonitor)
         {
             string dir = !string.IsNullOrEmpty(settingsDir)
                 ? settingsDir
@@ -34,9 +55,9 @@ namespace AiQuotaPet.App
             var store = new SettingsStore(Path.Combine(dir, "settings.json"));
             var loadInfo = store.LoadWithInfo();
             var settings = loadInfo.Settings;
-            var assets = new AssetSource(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets"));
+            var assets = new AssetSource(!string.IsNullOrEmpty(assetsDirOverride) ? assetsDirOverride : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets"));
             var matcher = new ExactProcessMatcher();
-            var modules = AgentCatalog.CreateModules(settings.LowRemainingPercent, codexPersistentSession);
+            var modules = modulesOverride != null ? new List<IAgentModule>(modulesOverride) : AgentCatalog.CreateModules(settings.LowRemainingPercent, codexPersistentSession);
 
             _core = new PetCore(modules, matcher, assets, store, loadInfo);
             _core.SafeLogMessage += msg => _log.Write(msg);
@@ -53,7 +74,7 @@ namespace AiQuotaPet.App
                 var r = _core.GetWindowLayout(mode, Screen.PrimaryScreen.WorkingArea);
                 return new Point(r.X, r.Y);
             };
-            _window.DisplayConfigurationChanged += () => ReapplyDesktopLayout();
+            _window.DisplayConfigurationChanged += () => { InterruptRoleTransitionForLayoutChange(); ReapplyDesktopLayout(); };
             _window.FormClosed += (s, e) => { if (!_exiting) ExitApp(); };
 
             _menu = new ContextMenuStrip();
@@ -67,12 +88,21 @@ namespace AiQuotaPet.App
 
             _monitor = new ForegroundMonitor(90);
             _monitor.ForegroundSettled += OnForegroundSettled;
-            _monitor.Start();
+            if (startForegroundMonitor)
+            {
+                _monitor.Start();
+                WindowFacts fg = _monitor.ReadCurrentForeground();
+                TrackAppForeground(fg);
+                var m = matcher.Match(fg, _core.GetEnabledDescriptors());
+                _core.StartupSelect(m.Kind == MatchKind.Hit ? m.AgentId : null);
+            }
+            else
+            {
+                _core.StartupSelect(null);
+            }
 
-            WindowFacts fg = _monitor.ReadCurrentForeground();
-            TrackAppForeground(fg);
-            var m = matcher.Match(fg, _core.GetEnabledDescriptors());
-            _core.StartupSelect(m.Kind == MatchKind.Hit ? m.AgentId : null);
+            _transitionTimer = new Timer { Interval = 16 };
+            _transitionTimer.Tick += (s, e) => { if (_transitionActive) RenderTransitionFrame(); };
 
             ReapplyDesktopLayout();
             if (_core.ShouldShowWindow) _window.Show();
@@ -94,10 +124,155 @@ namespace AiQuotaPet.App
                     }
                     catch (Exception ex) { _log.Write("topmost check failed: " + ex.GetType().Name); }
                 }
-                if (_core.HasActiveAnimation) RenderWindow();
+                if (!_transitionActive && _core.HasActiveAnimation) RenderWindow();
             };
             _uiTimer.Start();
             _log.Write("Pet started. Current=" + (_core.CurrentAgentId ?? "none"));
+        }
+
+        public bool IsRoleTransitionActive { get { return _transitionActive; } }
+        public string DisplayedRoleForTransition { get { return _transitionActive ? _transitionTargetAgentId : _displayedAgentId; } }
+        public double LastTransitionPrepMs { get { return _transPrepMs; } }
+        public int LastTransitionFrameCount { get { return _transFrameCount; } }
+        public double LastTransitionElapsedMs { get { return _transitionActive ? _transitionClock.Elapsed.TotalMilliseconds : _transFinalDurationMs; } }
+        public bool LastTransitionCompletedNaturally { get { return _transLastCompletedNaturally; } }
+
+        public void InterruptRoleTransitionForLayoutChange()
+        {
+            if (_transitionActive) CancelTransitionToLatestLayout();
+        }
+
+        private void StartOrRetargetTransition(string targetAgent)
+        {
+            var sw = Stopwatch.StartNew();
+            Bitmap nextOld = _window.CopyLastRenderedBitmap();
+            Rectangle nextOldRect = _window.Bounds;
+            if (nextOld == null)
+            {
+                if (_transitionActive) CancelTransitionToLatestLayout();
+                else { ReapplyDesktopLayout(); RenderWindow(); }
+                return;
+            }
+
+            if (_transitionActive) CleanupTransitionBitmapsOnly();
+            _transOldBitmap = nextOld;
+            _transOldScreenRect = nextOldRect;
+            _transitionTargetAgentId = targetAgent;
+            _transTargetRect = _core.GetWindowLayout(_core.DockMode, WorkAreaForMode(_core.DockMode));
+            EnsureTransTargetBuffers(_transTargetRect.Width, _transTargetRect.Height);
+
+            _transitionClock.Restart();
+            _transFrameCount = 0;
+            _transitionActive = true;
+            _transStartedUtc = DateTime.UtcNow;
+            _transFinalDurationMs = 0;
+            _transLastCompletedNaturally = false;
+            _transitionTimer.Start();
+            sw.Stop();
+            _transPrepMs = sw.Elapsed.TotalMilliseconds;
+            RenderTransitionFrame();
+        }
+
+        private void EnsureTransTargetBuffers(int w, int h)
+        {
+            if (_transTargetBitmap != null && _transTargetBitmap.Width == w && _transTargetBitmap.Height == h) return;
+            if (_transTargetSurface != null) { _transTargetSurface.Dispose(); _transTargetSurface = null; }
+            if (_transTargetBitmap != null) { _transTargetBitmap.Dispose(); _transTargetBitmap = null; }
+            _transTargetBitmap = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            _transTargetSurface = new DrawSurface(_transTargetBitmap);
+        }
+
+        private void RenderTransitionFrame()
+        {
+            if (!_transitionActive) return;
+            if (_exiting || _core.IsPreviewActive || !_core.ShouldShowWindow || !_window.Visible || _window.IsDragging || _window.IsSnapping)
+            {
+                CancelTransitionToLatestLayout();
+                return;
+            }
+            Rectangle targetRect = _core.GetWindowLayout(_core.DockMode, WorkAreaForMode(_core.DockMode));
+            if (targetRect != _transTargetRect)
+            {
+                CancelTransitionToLatestLayout();
+                return;
+            }
+
+            double elapsed = _transitionClock.Elapsed.TotalMilliseconds;
+            float oldA, newA;
+            bool finished;
+            RoleCrossFade.Evaluate(elapsed, out oldA, out newA, out finished);
+
+            Rectangle union = RoleCrossFade.ComputeUnion(_transOldScreenRect, targetRect);
+
+            if (newA > 0.001f)
+            {
+                _transTargetSurface.Clear();
+                _core.DrawCurrent(_transTargetSurface);
+            }
+
+            Rectangle destOld = RoleCrossFade.LocalDestination(_transOldScreenRect, union);
+            Rectangle destNew = RoleCrossFade.LocalDestination(targetRect, union);
+            float aOld = oldA, aNew = newA;
+            Bitmap oldBmp = _transOldBitmap, newBmp = _transTargetBitmap;
+
+            Action<IDrawSurface> drawComposite = delegate(IDrawSurface ds)
+            {
+                var g = ds.Graphics;
+                var prevMode = g.CompositingMode;
+                g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
+                if (aOld > 0.001f && oldBmp != null)
+                    DrawWithAlpha(g, oldBmp, destOld, aOld);
+                if (aNew > 0.001f && newBmp != null)
+                    DrawWithAlpha(g, newBmp, destNew, aNew);
+                g.CompositingMode = prevMode;
+            };
+            _window.RenderFrameAt(union, _core.DockMode, drawComposite);
+            _transFrameCount++;
+
+            if (finished)
+            {
+                _transFinalDurationMs = _transitionClock.Elapsed.TotalMilliseconds;
+                _transLastCompletedNaturally = true;
+                _transitionActive = false;
+                _window.RenderFrameAt(targetRect, _core.DockMode, delegate(IDrawSurface ds) { _core.DrawCurrent(ds); });
+                DisposeTransitionResources();
+                _displayedAgentId = _transitionTargetAgentId ?? _core.CurrentAgentId;
+            }
+        }
+
+        private static void DrawWithAlpha(Graphics g, Bitmap bmp, Rectangle dest, float alpha)
+        {
+            if (alpha <= 0) return;
+            using (var ia = new ImageAttributes())
+            {
+                var cm = new ColorMatrix();
+                cm.Matrix33 = alpha;
+                ia.SetColorMatrix(cm, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
+                g.DrawImage(bmp, dest, 0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel, ia);
+            }
+        }
+
+        private void CancelTransitionToLatestLayout()
+        {
+            if (!_transitionActive) return;
+            _transitionActive = false;
+            DisposeTransitionResources();
+            ReapplyDesktopLayout();
+            RenderWindow();
+        }
+
+        private void CleanupTransitionBitmapsOnly()
+        {
+            if (_transTargetSurface != null) { try { _transTargetSurface.Dispose(); } catch { } _transTargetSurface = null; }
+            if (_transTargetBitmap != null) { try { _transTargetBitmap.Dispose(); } catch { } _transTargetBitmap = null; }
+            if (_transOldBitmap != null) { try { _transOldBitmap.Dispose(); } catch { } _transOldBitmap = null; }
+        }
+
+        private void DisposeTransitionResources()
+        {
+            if (_transitionTimer != null) { try { _transitionTimer.Stop(); } catch { } }
+            _transitionClock.Stop();
+            CleanupTransitionBitmapsOnly();
         }
 
         private void OnForegroundSettled(WindowFacts facts)
@@ -134,7 +309,27 @@ namespace AiQuotaPet.App
         private void OnStateChangedUi()
         {
             if (_exiting) return;
-            SyncWindowVisibility();
+                        SyncWindowVisibility();
+            string targetRole = (_core.IsPreviewActive || !_core.ShouldShowWindow) ? null : _core.CurrentAgentId;
+            if (targetRole == null || _core.IsPreviewActive || _window.IsDragging || _window.IsSnapping || !_window.Visible)
+            {
+                if (_transitionActive) CancelTransitionToLatestLayout();
+                else { ReapplyDesktopLayoutIfNeeded(); RenderWindow(); }
+                return;
+            }
+
+            if (_transitionActive)
+            {
+                if (targetRole != _transitionTargetAgentId) StartOrRetargetTransition(targetRole);
+                return;
+            }
+
+            if (_displayedAgentId != null && _displayedAgentId != targetRole && _window.Visible)
+            {
+                StartOrRetargetTransition(targetRole);
+                return;
+            }
+
             ReapplyDesktopLayoutIfNeeded();
             RenderWindow();
         }
@@ -193,6 +388,7 @@ namespace AiQuotaPet.App
             try
             {
                 _window.RenderFrame(delegate(IDrawSurface surface) { _core.DrawCurrent(surface); });
+                _displayedAgentId = _core.IsPreviewActive ? null : _core.CurrentAgentId;
             }
             catch (Exception ex)
             {
@@ -290,6 +486,12 @@ namespace AiQuotaPet.App
                 int val = sz;
                 sizeMenu.DropDownItems.Add(new ToolStripMenuItem(sz + " px", null, (s, e) => _core.SetSizePx(val)) { Checked = _core.SizePx == sz });
             }
+            if (SizeDialogLogic.IsPreset(_core.SizePx) == false)
+            {
+                sizeMenu.DropDownItems.Add(new ToolStripMenuItem(SizeDialogLogic.FormatMenuCustomLabel(_core.SizePx), null, (s, e) => OpenCustomSizeDialogFromMenu()) { Checked = true });
+            }
+            sizeMenu.DropDownItems.Add(new ToolStripSeparator());
+            sizeMenu.DropDownItems.Add(new ToolStripMenuItem("自定义…", null, (s, e) => OpenCustomSizeDialogFromMenu()));
             _menu.Items.Add(sizeMenu);
 
             var posMenu = new ToolStripMenuItem("位置与吸附");
@@ -334,6 +536,44 @@ namespace AiQuotaPet.App
             _menu.Items.Add(quit);
         }
 
+        public void OpenCustomSizeDialogFromMenu()
+        {
+            InterruptRoleTransitionForLayoutChange();
+            CustomSizeDialog dlg = CreateCustomSizeDialog();
+            try
+            {
+                using (dlg)
+                {
+                    dlg.StartPosition = FormStartPosition.Manual;
+                    Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+                    int dx = _window.Left - dlg.Width - 24;
+                    if (dx < wa.Left) dx = Math.Min(wa.Right - dlg.Width, _window.Right + 24);
+                    int dy = Math.Max(wa.Top, Math.Min(wa.Bottom - dlg.Height, _window.Top));
+                    dlg.Location = new Point(dx, dy);
+                    DialogResult r = dlg.ShowDialog(_window);
+                    if (r == DialogResult.OK)
+                        _core.SetSizePx(dlg.CommittedValue);
+                    else
+                        _core.SetSizePreview(null);
+                }
+            }
+            finally
+            {
+                _core.SetSizePreview(null);
+            }
+        }
+
+        public CustomSizeDialog CreateCustomSizeDialog()
+        {
+            int initial = _core.SizePx;
+            return new CustomSizeDialog(initial, delegate
+            {
+                Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+                return _core.GetMaxAllowedSizePx(wa);
+            }, delegate(int basePx) { return _core.GetCurrentWindowHeightForBase(basePx); },
+            delegate(int? preview) { _core.SetSizePreview(preview); });
+        }
+
         private void ApplyDockAlignFromMenu(string mode)
         {
             _core.SetDockAlignMode(mode);
@@ -342,6 +582,7 @@ namespace AiQuotaPet.App
 
         private void ApplyDockFromMenu(string mode)
         {
+            InterruptRoleTransitionForLayoutChange();
             _core.SetDockMode(mode);
             if (!_window.IsSnapping && !_window.IsDragging) ReapplyDesktopLayout();
         }
@@ -369,6 +610,7 @@ namespace AiQuotaPet.App
         {
             if (_exiting) return;
             _exiting = true;
+            DisposeTransitionResources();
             try { _uiTimer.Stop(); } catch { }
             _tray.Visible = false;
             _tray.Dispose();
@@ -383,6 +625,7 @@ namespace AiQuotaPet.App
         {
             if (disposing)
             {
+                try { DisposeTransitionResources(); } catch { }
                 try { _tray.Visible = false; _tray.Dispose(); } catch { }
                 try { _monitor.Dispose(); } catch { }
                 try { _core.Dispose(); } catch { }

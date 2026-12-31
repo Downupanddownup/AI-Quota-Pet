@@ -34,8 +34,12 @@ namespace AiQuotaPet.Tests
             string tempRoot = Path.Combine(Path.GetTempPath(), "aiqp-tests-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempRoot);
 
+            string onlyGroup = ArgValue(args, "--only", null);
             try
             {
+                if (onlyGroup != null) { RunFilteredGroup(onlyGroup, tempRoot, assetsDir); }
+                else
+                {
                 RunGroup("Rules", delegate { TestRules(); });
                 RunGroup("ParsersAndPolicies", delegate { TestParsersAndPolicies(); });
                 RunGroup("KimiDrawingMath", delegate { TestKimiDrawingMath(assetsDir); });
@@ -47,6 +51,8 @@ namespace AiQuotaPet.Tests
                 RunGroup("Fix01Regression", delegate { Fix01Tests.RunAll(Assert, tempRoot, assetsDir); });
                 RunGroup("CodexHandheldBoard", delegate { CodexHandheldTests.RunAll(Assert, tempRoot, assetsDir); });
                 RunGroup("MultiSkin", delegate { MultiSkinTests.RunAll(Assert, tempRoot, assetsDir); });
+                RunGroup("SizeAndTransition", delegate { SizeAndTransitionTests.RunAll(Assert, tempRoot, assetsDir); });
+                }
             }
             catch (Exception ex)
             {
@@ -66,6 +72,13 @@ namespace AiQuotaPet.Tests
             Console.WriteLine("verdict: FAIL - " + Failures.Count + " failed of " + total);
             foreach (string f in Failures) Console.WriteLine("  FAIL: " + f);
             return 1; // Non-zero exit on FAIL (unlike original scripts).
+        }
+
+        private static void RunFilteredGroup(string onlyGroup, string tempRoot, string assetsDir)
+        {
+            if (onlyGroup == "SizeAndTransition") RunGroup("SizeAndTransition", delegate { SizeAndTransitionTests.RunAll(Assert, tempRoot, assetsDir); });
+            else if (onlyGroup == "MultiSkin") RunGroup("MultiSkin", delegate { MultiSkinTests.RunAll(Assert, tempRoot, assetsDir); });
+            else throw new ArgumentException("Unknown --only group: " + onlyGroup);
         }
 
         private static void RunGroup(string name, Action body)

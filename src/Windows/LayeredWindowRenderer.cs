@@ -14,7 +14,10 @@ namespace AiQuotaPet.Windows
         private IntPtr _dibBits;
         private int _dibW, _dibH;
 
-        public bool Push(Bitmap bitmap, IntPtr hwnd)
+        public bool Push(Bitmap bitmap, IntPtr hwnd) { return PushInternal(bitmap, hwnd, null); }
+        public bool PushAt(Bitmap bitmap, IntPtr hwnd, System.Drawing.Rectangle dst) { return PushInternal(bitmap, hwnd, dst); }
+
+        private bool PushInternal(Bitmap bitmap, IntPtr hwnd, System.Drawing.Rectangle? dstOverride)
         {
             if (bitmap == null || hwnd == IntPtr.Zero) return false;
             int w = bitmap.Width, h = bitmap.Height;
@@ -61,12 +64,20 @@ namespace AiQuotaPet.Windows
             var dstPt = new Win32Native.POINT(0, 0);
             Win32Native.RECT rc;
             Win32Native.GetWindowRect(hwnd, out rc);
-            dstPt.x = rc.left; dstPt.y = rc.top;
+            if (dstOverride.HasValue) { dstPt.x = dstOverride.Value.X; dstPt.y = dstOverride.Value.Y; }
+            else { dstPt.x = rc.left; dstPt.y = rc.top; }
             var size = new Win32Native.SIZE(w, h);
             var srcPt = new Win32Native.POINT(0, 0);
             var bf = new Win32Native.BLENDFUNCTION { BlendOp = Win32Native.AC_SRC_OVER, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = Win32Native.AC_SRC_ALPHA };
 
-            return Win32Native.UpdateLayeredWindow(hwnd, _screenDc, ref dstPt, ref size, _memDc, ref srcPt, 0, ref bf, Win32Native.ULW_ALPHA);
+            bool ok = Win32Native.UpdateLayeredWindow(hwnd, _screenDc, ref dstPt, ref size, _memDc, ref srcPt, 0, ref bf, Win32Native.ULW_ALPHA);
+            return ok;
+        }
+
+        private static string WinRectText(IntPtr hwnd)
+        {
+            Win32Native.RECT r; Win32Native.GetWindowRect(hwnd, out r);
+            return r.left + "," + r.top + "," + (r.right - r.left) + "," + (r.bottom - r.top);
         }
 
         private void EnsureDib(int w, int h)

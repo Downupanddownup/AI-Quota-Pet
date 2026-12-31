@@ -77,6 +77,7 @@ namespace AiQuotaPet.Core
         private bool _disposed;
 
         private ShortActionKind _shortAction = ShortActionKind.None;
+        private int? _sizePreviewPx;
         private ShortActionKind? _pendingAction;
         private DateTime _shortStartedUtc;
         private int _shortDurationMs = 700;
@@ -145,6 +146,8 @@ namespace AiQuotaPet.Core
 
         public string CurrentAgentId { get { lock (_gate) return _currentAgentId; } }
         public int SizePx { get { lock (_gate) return _settings.SizePx; } }
+        public int? SizePreviewValue { get { lock (_gate) return _sizePreviewPx; } }
+        public bool IsCustomSizeValue(int sizePx) { return !App.SizeDialogLogic.IsPreset(sizePx); }
         public string DockMode { get { lock (_gate) return _settings.DockMode; } }
         public string DockAlignMode { get { lock (_gate) return _settings.DockAlignMode; } }
         public bool Flip { get { lock (_gate) return _settings.Flip; } }
@@ -367,12 +370,6 @@ namespace AiQuotaPet.Core
             EnsureViewNoLock(next);
             next.NextRefreshUtc = DateTime.UtcNow.AddSeconds(next.PeriodicRefreshSeconds);
 
-            if (source != SelectionSource.Startup && next.View != null)
-            {
-                _shortAction = ShortActionKind.Enter;
-                _shortStartedUtc = DateTime.UtcNow;
-                _shortDurationMs = next.View is IActionTiming ? ((IActionTiming)next.View).GetActionDurationMs(ShortActionKind.Enter) : 680;
-            }
 
             if (_settingsStore != null) _settingsStore.Save(_settings);
         }
@@ -735,10 +732,51 @@ namespace AiQuotaPet.Core
             {
                 if (px < 240) px = 240;
                 if (px > 1400) px = 1400;
+                _sizePreviewPx = null;
                 _settings.SizePx = px;
                 if (_settingsStore != null) _settingsStore.Save(_settings);
             }
             RaiseStateChanged();
+        }
+
+        public void SetSizePreview(int? px)
+        {
+            lock (_gate)
+            {
+                if (px.HasValue)
+                {
+                    int v = px.Value;
+                    if (v < 240) v = 240;
+                    if (v > 1400) v = 1400;
+                    _sizePreviewPx = v;
+                }
+                else _sizePreviewPx = null;
+            }
+            RaiseStateChanged();
+        }
+
+        public int GetMaxAllowedSizePx(Rectangle workArea)
+        {
+            lock (_gate)
+            {
+                string dockMode = _settings.DockMode;
+                string alignMode = _settings.DockAlignMode;
+                int pref = _sizePreviewPx ?? _settings.SizePx;
+                return ComputeMaxAllowedSizeNoLock(workArea, dockMode, alignMode, pref);
+            }
+        }
+
+        public int GetCurrentWindowHeightForBase(int basePx)
+        {
+            lock (_gate)
+            {
+                RuntimeSlot s = !string.IsNullOrEmpty(_currentAgentId) && _slots.ContainsKey(_currentAgentId) ? _slots[_currentAgentId] : null;
+                SkinDescriptor skin = s != null ? s.ActiveSkin : null;
+                if (skin == null)
+                    skin = new SkinDescriptor { CanvasWidth = 1717, CanvasHeight = 1373, BodyTopY = 145, BodyBottomY = 1370, BodyCenterX = 865, UseBodyHeightScale = true, ActionMarginX = 14, Renderer = "codex-handheld" };
+                bool mirror = s != null ? CurrentMirrorNoLock(s, _settings.DockMode) : false;
+                return SkinGeometry.ComputeSize(skin, basePx, mirror).WindowHeight;
+            }
         }
 
         public void SetDockMode(string mode)
@@ -1505,59 +1543,140 @@ namespace AiQuotaPet.Core
             {
                 string dockMode = dockModeOverride ?? _settings.DockMode;
                 string alignMode = _settings.DockAlignMode;
-                int sizePx = _settings.SizePx;
                 RuntimeSlot s = null;
                 string id = _previewActive ? _previewAgentId : _currentAgentId;
                 if (!string.IsNullOrEmpty(id) && _slots.TryGetValue(id, out s))
                 {
                     if (!_previewActive && !IsSlotUsableNoLock(s)) s = null;
                 }
-                SkinDescriptor activeSkin = s != null ? s.ActiveSkin : null;
-                if (activeSkin == null)
-                {
-                    activeSkin = new SkinDescriptor
-                    {
-                        AgentId = s != null ? s.Descriptor.Id : "codex",
-                        SkinId = "default",
-                        CanvasWidth = 1717,
-                        CanvasHeight = 1373,
-                        BodyCenterX = 858.5f,
-                        BodyTopY = 0f,
-                        BodyBottomY = 1373f,
-                        Renderer = "codex-handheld"
-                    };
-                }
+                SkinDescriptor activeSkin = GetActiveSkinOrFallbackNoLock(s);
                 bool mirror = s != null ? CurrentMirrorNoLock(s, dockMode) : SkinGeometry.ResolveMirrorForRenderer(activeSkin.Renderer, dockMode, _settings.Flip);
-                var cur = SkinGeometry.ComputeSize(activeSkin, sizePx, mirror);
-
-                int? expX = _settings.FreeBodyCenterX;
-                int? expY = _settings.FreeBodyBottomY;
-                if ((!expX.HasValue || !expY.HasValue) && _settings.FreeX.HasValue && _settings.FreeY.HasValue)
-                {
-                    expX = (int)Math.Round(_settings.FreeX.Value + cur.CenterOffsetInWindowPx);
-                    expY = (int)Math.Round(_settings.FreeY.Value + cur.BodyBottomOffsetInWindowPx);
-                    _settings.FreeBodyCenterX = expX;
-                    _settings.FreeBodyBottomY = expY;
-                    SaveSettingsNoLock();
-                }
-
-                double maxLeft = cur.LeftOuterExtentPx(8);
-                double maxRight = cur.RightOuterExtentPx(8);
-                foreach (var slot in _slots.Values)
-                {
-                    if (!IsSlotUsableNoLock(slot) || !(slot.Module is ISkinModule)) continue;
-                    foreach (var sk in _skinCatalog.GetSkins(_assets, slot.Module, false))
-                    {
-                        if (!sk.IsAvailable) continue;
-                        bool m = SkinGeometry.ResolveMirrorForRenderer(sk.Renderer, dockMode, _settings.Flip);
-                        var other = SkinGeometry.ComputeSize(sk, sizePx, m);
-                        maxLeft = Math.Max(maxLeft, other.LeftOuterExtentPx(8));
-                        maxRight = Math.Max(maxRight, other.RightOuterExtentPx(8));
-                    }
-                }
-
-                return SkinGeometry.WindowBoundsForSkin(cur, dockMode, alignMode, maxLeft, maxRight, workArea, expX, expY);
+                int prefSize = _sizePreviewPx ?? _settings.SizePx;
+                int maxAllowed = ComputeMaxAllowedSizeNoLock(workArea, dockMode, alignMode, prefSize);
+                int effectiveSize = prefSize > maxAllowed ? maxAllowed : prefSize;
+                return ComputeWindowRectNoLock(activeSkin, dockMode, alignMode, effectiveSize, workArea, mirror);
             }
+        }
+
+        private SkinDescriptor GetActiveSkinOrFallbackNoLock(RuntimeSlot s)
+        {
+            if (s != null && s.ActiveSkin != null) return s.ActiveSkin;
+            return new SkinDescriptor
+            {
+                AgentId = s != null ? s.Descriptor.Id : "codex",
+                SkinId = "default",
+                CanvasWidth = 1717,
+                CanvasHeight = 1373,
+                BodyCenterX = 858.5f,
+                BodyTopY = 0f,
+                BodyBottomY = 1373f,
+                Renderer = "codex-handheld"
+            };
+        }
+
+        private void ComputeCommonExtentsNoLock(SkinDescriptor activeSkin, int baseSizePx, string dockMode, out double maxLeft, out double maxRight)
+        {
+            double ml = 0, mr = 0;
+            bool any = false;
+            foreach (var slot in _slots.Values)
+            {
+                if (!IsSlotUsableNoLock(slot) || !(slot.Module is ISkinModule)) continue;
+                foreach (var sk in _skinCatalog.GetSkins(_assets, slot.Module, false))
+                {
+                    if (!sk.IsAvailable) continue;
+                    bool m = SkinGeometry.ResolveMirrorForRenderer(sk.Renderer, dockMode, _settings.Flip);
+                    var other = SkinGeometry.ComputeSize(sk, baseSizePx, m);
+                    ml = Math.Max(ml, other.LeftOuterExtentPx(8));
+                    mr = Math.Max(mr, other.RightOuterExtentPx(8));
+                    any = true;
+                }
+            }
+            if (!any)
+            {
+                var cur = SkinGeometry.ComputeSize(activeSkin, baseSizePx, SkinGeometry.ResolveMirrorForRenderer(activeSkin.Renderer, dockMode, _settings.Flip));
+                ml = cur.LeftOuterExtentPx(8);
+                mr = cur.RightOuterExtentPx(8);
+            }
+            maxLeft = ml;
+            maxRight = mr;
+        }
+
+        private Rectangle ComputeWindowRectNoLock(SkinDescriptor activeSkin, string dockMode, string alignMode, int baseSizePx, Rectangle workArea, bool mirror)
+        {
+            var cur = SkinGeometry.ComputeSize(activeSkin, baseSizePx, mirror);
+            double maxLeft, maxRight;
+            ComputeCommonExtentsNoLock(activeSkin, baseSizePx, dockMode, out maxLeft, out maxRight);
+
+            int? expX = _settings.FreeBodyCenterX;
+            int? expY = _settings.FreeBodyBottomY;
+            if ((!expX.HasValue || !expY.HasValue) && _settings.FreeX.HasValue && _settings.FreeY.HasValue)
+            {
+                expX = (int)Math.Round(_settings.FreeX.Value + cur.CenterOffsetInWindowPx);
+                expY = (int)Math.Round(_settings.FreeY.Value + cur.BodyBottomOffsetInWindowPx);
+                _settings.FreeBodyCenterX = expX;
+                _settings.FreeBodyBottomY = expY;
+                SaveSettingsNoLock();
+            }
+
+            return SkinGeometry.WindowBoundsForSkin(cur, dockMode, alignMode, maxLeft, maxRight, workArea, expX, expY);
+        }
+
+        private int ComputeMaxAllowedSizeNoLock(Rectangle workArea, string dockMode, string alignMode, int activePreferredBase)
+        {
+            // Binary search the largest base size whose window(s) fit fully inside workArea.
+            int lo = 240, hi = 1400, best = 240;
+            while (lo <= hi)
+            {
+                int mid = (lo + hi) / 2;
+                if (FitsBaseSizeNoLock(workArea, dockMode, alignMode, mid, activePreferredBase)) { best = mid; lo = mid + 1; }
+                else hi = mid - 1;
+            }
+            return best;
+        }
+
+        private bool FitsBaseSizeNoLock(Rectangle workArea, string dockMode, string alignMode, int baseSizePx, int activePreferredBase)
+        {
+            RuntimeSlot curSlot = null;
+            string id = _previewActive ? _previewAgentId : _currentAgentId;
+            if (!string.IsNullOrEmpty(id) && _slots.TryGetValue(id, out curSlot) && !_previewActive && !IsSlotUsableNoLock(curSlot)) curSlot = null;
+            SkinDescriptor activeSkin = GetActiveSkinOrFallbackNoLock(curSlot);
+            bool mirror = curSlot != null ? CurrentMirrorNoLock(curSlot, dockMode) : false;
+            var cur = SkinGeometry.ComputeSize(activeSkin, baseSizePx, mirror);
+
+            if (dockMode == "none")
+            {
+                return cur.WindowWidth <= workArea.Width && cur.WindowHeight <= workArea.Height;
+            }
+
+            double maxLeft, maxRight;
+            ComputeCommonExtentsNoLock(activeSkin, baseSizePx, dockMode, out maxLeft, out maxRight);
+            if (alignMode == "edge")
+            {
+                // In edge mode check current skin's own window fits with 8px side / 4px bottom margins.
+                return cur.WindowWidth <= workArea.Width - 16 && cur.WindowHeight <= workArea.Height - 4;
+            }
+
+            // Center mode: check every enabled, usable skin's window rect fits inside workArea under common anchor.
+            bool checkedAny = false;
+            foreach (var slot in _slots.Values)
+            {
+                if (!IsSlotUsableNoLock(slot) || !(slot.Module is ISkinModule)) continue;
+                foreach (var sk in _skinCatalog.GetSkins(_assets, slot.Module, false))
+                {
+                    if (!sk.IsAvailable) continue;
+                    bool m = SkinGeometry.ResolveMirrorForRenderer(sk.Renderer, dockMode, _settings.Flip);
+                    var sz = SkinGeometry.ComputeSize(sk, baseSizePx, m);
+                    var r = SkinGeometry.WindowBoundsForSkin(sz, dockMode, alignMode, maxLeft, maxRight, workArea, null, null);
+                    if (r.Left < workArea.Left || r.Right > workArea.Right || r.Top < workArea.Top || r.Bottom > workArea.Bottom) return false;
+                    checkedAny = true;
+                }
+            }
+            if (!checkedAny)
+            {
+                var r = SkinGeometry.WindowBoundsForSkin(cur, dockMode, alignMode, maxLeft, maxRight, workArea, null, null);
+                if (r.Left < workArea.Left || r.Right > workArea.Right || r.Top < workArea.Top || r.Bottom > workArea.Bottom) return false;
+            }
+            return true;
         }
 
         private void DisposeViewDirect(ICharacterView view)
