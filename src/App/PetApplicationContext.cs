@@ -22,9 +22,6 @@ namespace AiQuotaPet.App
         private readonly Timer _uiTimer;
         private readonly SafeLog _log;
         private IntPtr _lastAppForegroundHwnd = IntPtr.Zero;
-        private int _appliedSize = -1;
-        private string _appliedDock = null;
-        private string _appliedRole = null;
         private bool _exiting;
         private DateTime _nextTopmostCheckUtc = DateTime.MinValue;
 
@@ -35,20 +32,27 @@ namespace AiQuotaPet.App
                 : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AI-Quota-Pet");
             _log = new SafeLog(Path.Combine(dir, "logs"));
             var store = new SettingsStore(Path.Combine(dir, "settings.json"));
-            var settings = store.Load();
+            var loadInfo = store.LoadWithInfo();
+            var settings = loadInfo.Settings;
             var assets = new AssetSource(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets"));
             var matcher = new ExactProcessMatcher();
             var modules = AgentCatalog.CreateModules(settings.LowRemainingPercent, codexPersistentSession);
 
-            _core = new PetCore(modules, matcher, assets, store);
+            _core = new PetCore(modules, matcher, assets, store, loadInfo);
             _core.SafeLogMessage += msg => _log.Write(msg);
             _core.StateChanged += OnCoreStateChanged;
+            _core.NoticeRequested += OnCoreNotice;
 
             _window = new PetWindow();
             _window.MenuRequested += pt => ShowMenu(pt);
             _window.FreePositionCommitted += (x, y) => _core.SaveFreePosition(x, y);
             _window.DockModeCommitted += mode => _core.SetDockMode(mode);
             _window.SnapFinished += delegate { if (!_exiting) ReapplyDesktopLayout(); };
+            _window.DockTargetResolver = mode =>
+            {
+                var r = _core.GetWindowLayout(mode, Screen.PrimaryScreen.WorkingArea);
+                return new Point(r.X, r.Y);
+            };
             _window.DisplayConfigurationChanged += () => ReapplyDesktopLayout();
             _window.FormClosed += (s, e) => { if (!_exiting) ExitApp(); };
 
@@ -142,31 +146,46 @@ namespace AiQuotaPet.App
             else if (!want && _window.Visible) _window.Hide();
         }
 
+        private Rectangle WorkAreaForMode(string dockMode)
+        {
+            if (dockMode == "none") return Screen.FromRectangle(_window.Bounds).WorkingArea;
+            return Screen.PrimaryScreen.WorkingArea;
+        }
+
         private void ReapplyDesktopLayoutIfNeeded()
         {
             if (_window.IsDragging || _window.IsSnapping) return;
-            var f = _core.GetFrameSnapshot();
-            if (f == null) return;
-            if (_appliedSize != _core.SizePx || _appliedDock != _core.DockMode || _appliedRole != f.AgentId ||
-                _appliedW != f.CanvasWidth || _appliedH != f.CanvasHeight)
-            {
-                ReapplyDesktopLayout();
-            }
+            var target = _core.GetWindowLayout(_core.DockMode, WorkAreaForMode(_core.DockMode));
+            if (_window.Bounds != target) ApplyWindowBounds(target);
         }
-
-        private int _appliedW, _appliedH;
 
         private void ReapplyDesktopLayout()
         {
-            var f = _core.GetFrameSnapshot();
-            if (f == null) return;
-            _appliedSize = _core.SizePx;
-            _appliedDock = _core.DockMode;
-            _appliedRole = f.AgentId;
-            _appliedW = f.CanvasWidth;
-            _appliedH = f.CanvasHeight;
-            _window.ApplyDesktopLayout(_core.SizePx, f.CanvasWidth, f.CanvasHeight, _core.DockMode, _core.FreeX, _core.FreeY);
+            var target = _core.GetWindowLayout(_core.DockMode, WorkAreaForMode(_core.DockMode));
+            ApplyWindowBounds(target);
+        }
+
+        private void ApplyWindowBounds(Rectangle target)
+        {
+            _window.ApplyDesktopBounds(target.Width, target.Height, target.X, target.Y, _core.DockMode);
             RenderWindow();
+        }
+
+        private void OnCoreNotice(string message)
+        {
+            _log.Write("notice: " + message);
+            NotifyUi(delegate
+            {
+                try
+                {
+                    if (_tray != null)
+                    {
+                        string text = message.Length > 230 ? message.Substring(0, 230) : message;
+                        _tray.ShowBalloonTip(5000, "AI Quota Pet", text, ToolTipIcon.Warning);
+                    }
+                }
+                catch { }
+            });
         }
 
         private void RenderWindow()
@@ -226,12 +245,40 @@ namespace AiQuotaPet.App
             }
             _menu.Items.Add(switchMenu);
 
+            var skinMenu = new ToolStripMenuItem("当前角色的皮肤");
+            bool canSwitchSkin = !string.IsNullOrEmpty(current) && !_core.IsPreviewActive;
+            skinMenu.Enabled = canSwitchSkin;
+            if (!string.IsNullOrEmpty(current))
+            {
+                string roleAtOpen = current;
+                foreach (var sk in _core.GetSkinMenuItems(roleAtOpen, true))
+                {
+                    string sid = sk.SkinId;
+                    string label = sk.DisplayName + (!sk.IsAvailable ? "（异常，点击重试）" : "");
+                    var item = new ToolStripMenuItem(label) { Checked = sk.IsActive, Enabled = canSwitchSkin };
+                    item.Click += (s, e) =>
+                    {
+                        if (_core.CurrentAgentId != roleAtOpen || _core.IsPreviewActive) { RebuildMenu(); return; }
+                        _core.SelectSkin(roleAtOpen, sid);
+                    };
+                    skinMenu.DropDownItems.Add(item);
+                }
+            }
+            if (skinMenu.DropDownItems.Count == 0)
+                skinMenu.DropDownItems.Add(new ToolStripMenuItem("无可用皮肤") { Enabled = false });
+            _menu.Items.Add(skinMenu);
+
             var enableMenu = new ToolStripMenuItem("启用 / 关闭角色");
             foreach (var d in _core.GetAllDescriptors())
             {
                 string id = d.Id;
-                var item = new ToolStripMenuItem(d.DisplayName) { Checked = _core.IsAgentEnabled(id) };
-                item.Click += (s, e) => _core.EnableAgent(id, !_core.IsAgentEnabled(id), _monitor.ReadCurrentForeground());
+                bool tempErr = _core.GetAgentRuntimeDisabledReason(id).Length > 0;
+                var item = new ToolStripMenuItem(d.DisplayName + (tempErr ? "（资源异常，点击重试）" : "")) { Checked = _core.IsAgentEnabled(id), Enabled = true };
+                item.Click += (s, e) =>
+                {
+                    bool errNow = _core.GetAgentRuntimeDisabledReason(id).Length > 0;
+                    _core.EnableAgent(id, errNow ? true : !_core.IsAgentUserEnabled(id), _monitor.ReadCurrentForeground());
+                };
                 enableMenu.DropDownItems.Add(item);
             }
             _menu.Items.Add(enableMenu);
@@ -251,6 +298,11 @@ namespace AiQuotaPet.App
             posMenu.DropDownItems.Add(new ToolStripMenuItem("右下角停靠", null, (s, e) => ApplyDockFromMenu("right")) { Checked = dock == "right" });
             posMenu.DropDownItems.Add(new ToolStripMenuItem("不吸附（自由位置）", null, (s, e) => ApplyDockFromMenu("none")) { Checked = dock == "none" });
             posMenu.DropDownItems.Add(new ToolStripSeparator());
+            var alignMenu = new ToolStripMenuItem("停靠对齐方式");
+            string alignMode = _core.DockAlignMode;
+            alignMenu.DropDownItems.Add(new ToolStripMenuItem("中心线对齐", null, (s, e) => ApplyDockAlignFromMenu("center")) { Checked = alignMode == "center" });
+            alignMenu.DropDownItems.Add(new ToolStripMenuItem("屏幕边缘对齐", null, (s, e) => ApplyDockAlignFromMenu("edge")) { Checked = alignMode == "edge" });
+            posMenu.DropDownItems.Add(alignMenu);
             posMenu.DropDownItems.Add(new ToolStripMenuItem("翻转立绘（文字保持正向）", null, (s, e) => _core.SetFlip(!_core.Flip)) { Checked = _core.Flip });
             _menu.Items.Add(posMenu);
 
@@ -280,6 +332,12 @@ namespace AiQuotaPet.App
             var quit = new ToolStripMenuItem("退出");
             quit.Click += (s, e) => ExitApp();
             _menu.Items.Add(quit);
+        }
+
+        private void ApplyDockAlignFromMenu(string mode)
+        {
+            _core.SetDockAlignMode(mode);
+            if (!_window.IsSnapping && !_window.IsDragging) ReapplyDesktopLayout();
         }
 
         private void ApplyDockFromMenu(string mode)

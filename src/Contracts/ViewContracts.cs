@@ -13,6 +13,12 @@ namespace AiQuotaPet.Contracts
     public sealed class CharacterFrame
     {
         public string AgentId { get; set; }
+        public string SkinId { get; set; }
+        public float BodyCenterX { get; set; }
+        public float BodyTopY { get; set; }
+        public float BodyBottomY { get; set; }
+        public bool UseBodyHeightScale { get; set; }
+        public float ActionMarginX { get; set; }
         public QuotaSnapshot Snapshot { get; set; }
         public SustainedState State { get; set; }
         public ShortActionKind ShortAction { get; set; }

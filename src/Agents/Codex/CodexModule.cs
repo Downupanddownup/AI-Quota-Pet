@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using AiQuotaPet.Agents.Codex.Data;
 using AiQuotaPet.Agents.Codex.Policy;
@@ -6,7 +7,7 @@ using AiQuotaPet.Contracts;
 
 namespace AiQuotaPet.Agents.Codex
 {
-    public sealed class CodexModule : IAgentModule
+    public sealed class CodexModule : IAgentModule, ISkinModule
     {
         private readonly double _lowRemainingPercent;
         private readonly bool _persistentSession;
@@ -40,5 +41,34 @@ namespace AiQuotaPet.Agents.Codex
         public IQuotaProvider CreateProvider() { return new CodexQuotaProvider(_persistentSession, 20000); }
         public IQuotaPolicy CreatePolicy() { return new CodexQuotaPolicy(_lowRemainingPercent); }
         public ICharacterView CreateView(IAssetSource assets) { return new CodexPlaceholderView(assets); }
+
+        public IList<string> GetSupportedRenderers() { return new List<string> { "codex-handheld" }; }
+
+        public string ResolveRenderer(string requestedRenderer)
+        {
+            if (string.IsNullOrEmpty(requestedRenderer)) return "codex-handheld";
+            return string.Equals(requestedRenderer, "codex-handheld", StringComparison.Ordinal) ? "codex-handheld" : null;
+        }
+
+        public void ApplySkinDefaults(SkinDescriptor skin, CharacterLayout layout, SkinManifest manifest)
+        {
+            string display = manifest != null ? manifest.DisplayName : null;
+            if (string.IsNullOrEmpty(display))
+                display = skin.SkinId == "default" ? "ChatGPT V1" : (skin.SkinId == "v2" ? "ChatGPT V2" : skin.SkinId);
+            skin.DisplayName = display;
+            skin.CanvasWidth = layout.CanvasWidth;
+            skin.CanvasHeight = layout.CanvasHeight;
+            skin.BodyCenterX = manifest != null && manifest.BodyCenterX.HasValue ? manifest.BodyCenterX.Value : (skin.SkinId == "default" ? layout.PivotX : 858.5f);
+            skin.BodyTopY = manifest != null && manifest.BodyTopY.HasValue ? manifest.BodyTopY.Value : 0f;
+            skin.BodyBottomY = manifest != null && manifest.BodyBottomY.HasValue ? manifest.BodyBottomY.Value : (float)layout.CanvasHeight;
+            skin.UseBodyHeightScale = manifest != null && manifest.BodyTopY.HasValue && manifest.BodyBottomY.HasValue;
+            ActionSpec spec;
+            skin.ActionMarginX = layout.Actions != null && layout.Actions.TryGetValue("consume", out spec) && spec != null ? Math.Abs(spec.OffsetX) : 0f;
+        }
+
+        public ICharacterView CreateView(IAssetSource assets, SkinDescriptor skin)
+        {
+            return new CodexPlaceholderView(assets, skin.AssetDir, false);
+        }
     }
 }

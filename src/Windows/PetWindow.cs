@@ -31,6 +31,8 @@ namespace AiQuotaPet.Windows
         public event Action DisplayConfigurationChanged;
         public event Action SnapFinished;
 
+        public Func<string, Point> DockTargetResolver { get; set; }
+
         public PetWindow()
         {
             FormBorderStyle = FormBorderStyle.None;
@@ -151,8 +153,6 @@ namespace AiQuotaPet.Windows
 
         public void ApplyDesktopLayout(int sizePx, int logicalWidth, int logicalHeight, string dockMode, int? freeX, int? freeY)
         {
-            CancelSnap();
-            _dockMode = dockMode;
             int h = sizePx < 240 ? 240 : sizePx;
             int w = (int)Math.Round(h * (double)logicalWidth / Math.Max(1, logicalHeight));
 
@@ -177,6 +177,13 @@ namespace AiQuotaPet.Windows
                 x = p.X; y = p.Y;
             }
 
+            ApplyDesktopBounds(w, h, x, y, dockMode);
+        }
+
+        public void ApplyDesktopBounds(int w, int h, int x, int y, string dockMode)
+        {
+            CancelSnap();
+            _dockMode = dockMode;
             SetBounds(x, y, w, h);
             ReassertTopmost();
         }
@@ -240,7 +247,9 @@ namespace AiQuotaPet.Windows
                     Rectangle wa = Screen.PrimaryScreen.WorkingArea;
                     string target = DockSnap.ResolveDropTarget(_dockMode, Left, Top, Width, Height, wa);
                     _dockMode = target;
-                    BeginSmoothSnap(target, DockSnap.GetDockCornerPosition(target, Width, Height, wa));
+                    var resolver = DockTargetResolver;
+                    Point targetPos = resolver != null ? resolver(target) : DockSnap.GetDockCornerPosition(target, Width, Height, wa);
+                    BeginSmoothSnap(target, targetPos);
                 }
             }
             else if (e.Button == MouseButtons.Right)

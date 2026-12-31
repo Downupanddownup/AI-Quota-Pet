@@ -13,8 +13,12 @@ namespace AiQuotaPet.Storage
         public string LastAgentId { get; set; }
         public int SizePx { get; set; }
         public string DockMode { get; set; }
+        public string DockAlignMode { get; set; }
+        public Dictionary<string, string> Skins { get; set; }
         public int? FreeX { get; set; }
         public int? FreeY { get; set; }
+        public int? FreeBodyCenterX { get; set; }
+        public int? FreeBodyBottomY { get; set; }
         public bool Flip { get; set; }
         public double LowRemainingPercent { get; set; }
 
@@ -22,11 +26,15 @@ namespace AiQuotaPet.Storage
         {
             Version = 1;
             Enabled = new Dictionary<string, bool>();
+            Skins = new Dictionary<string, string>();
             LastAgentId = null;
             SizePx = 454;
             DockMode = "right";
+            DockAlignMode = "center";
             FreeX = null;
             FreeY = null;
+            FreeBodyCenterX = null;
+            FreeBodyBottomY = null;
             Flip = false;
             LowRemainingPercent = 10.0;
         }
@@ -37,6 +45,20 @@ namespace AiQuotaPet.Storage
             if (Enabled != null && agentId != null && Enabled.TryGetValue(agentId, out v)) return v;
             return defaultValue;
         }
+    }
+
+    public enum SettingsLoadStatus
+    {
+        MissingFile = 0,
+        Loaded = 1,
+        Corrupted = 2
+    }
+
+    public sealed class SettingsLoadInfo
+    {
+        public PetSettings Settings { get; set; }
+        public SettingsLoadStatus Status { get; set; }
+        public bool HadSkinsField { get; set; }
     }
 
     public sealed class SettingsStore
@@ -65,17 +87,35 @@ namespace AiQuotaPet.Storage
 
         public PetSettings Load()
         {
+            return LoadWithInfo().Settings;
+        }
+
+        public SettingsLoadInfo LoadWithInfo()
+        {
+            var info = new SettingsLoadInfo { Status = SettingsLoadStatus.MissingFile, HadSkinsField = false };
             try
             {
-                if (!File.Exists(_path)) return new PetSettings();
+                if (!File.Exists(_path))
+                {
+                    info.Settings = new PetSettings();
+                    return info;
+                }
                 string text = File.ReadAllText(_path);
+                var raw = _json.Deserialize<Dictionary<string, object>>(text);
+                if (raw == null) throw new InvalidDataException("settings root is not an object");
                 var s = _json.Deserialize<PetSettings>(text);
-                if (s == null) return new PetSettings();
-                return Normalize(s);
+                if (s == null) throw new InvalidDataException("settings deserialized to null");
+                info.Status = SettingsLoadStatus.Loaded;
+                info.HadSkinsField = raw.ContainsKey("Skins");
+                info.Settings = Normalize(s);
+                return info;
             }
             catch
             {
-                return new PetSettings();
+                info.Status = SettingsLoadStatus.Corrupted;
+                info.HadSkinsField = false;
+                info.Settings = new PetSettings();
+                return info;
             }
         }
 
@@ -83,6 +123,14 @@ namespace AiQuotaPet.Storage
         {
             if (s.Version < 1) s.Version = 1;
             if (s.Enabled == null) s.Enabled = new Dictionary<string, bool>();
+            if (s.Skins == null) s.Skins = new Dictionary<string, string>();
+            var cleanSkins = new Dictionary<string, string>();
+            foreach (var kv in s.Skins)
+            {
+                if (!string.IsNullOrEmpty(kv.Key) && SkinCatalog.IsSafeSkinId(kv.Value)) cleanSkins[kv.Key] = kv.Value;
+            }
+            s.Skins = cleanSkins;
+            if (s.DockAlignMode != "center" && s.DockAlignMode != "edge") s.DockAlignMode = "center";
             if (s.SizePx < 240 || s.SizePx > 1400) s.SizePx = 454;
             if (s.DockMode != "left" && s.DockMode != "right" && s.DockMode != "none") s.DockMode = "right";
             if (s.LowRemainingPercent <= 0 || s.LowRemainingPercent > 50) s.LowRemainingPercent = 10.0;

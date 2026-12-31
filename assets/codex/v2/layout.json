@@ -1,0 +1,11 @@
+{
+ "FormatVersion":1,"AgentId":"codex","CanvasWidth":1717,"CanvasHeight":1373,
+ "PivotX":858.5,"PivotY":1373,"MirrorCharacters":false,
+ "Images":{"normal":"images/normal.png","enter":"images/normal.png","low":"images/low.png","offline":"images/offline.png","consume":"images/consume.png"},
+ "FallbackImage":"images/fallback.png","Regions":{},
+ "Quads":{"panel":[{"X":681,"Y":911},{"X":1057,"Y":871},{"X":1081,"Y":1091},{"X":705,"Y":1131}]},
+ "Ring":{"Cx":1490,"Cy":218,"Radius":151,"StrokeWidth":13},
+ "Actions":{"enter":{"DurationMs":680,"OffsetX":0,"OffsetY":-12,"ScaleDelta":0},"consume":{"DurationMs":860,"OffsetX":14,"OffsetY":0,"ScaleDelta":0}}
+}
+
+

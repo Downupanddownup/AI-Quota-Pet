@@ -46,6 +46,7 @@ namespace AiQuotaPet.Tests
                 RunGroup("RenderAndHandles", delegate { TestRenderAndHandles(assetsDir); });
                 RunGroup("Fix01Regression", delegate { Fix01Tests.RunAll(Assert, tempRoot, assetsDir); });
                 RunGroup("CodexHandheldBoard", delegate { CodexHandheldTests.RunAll(Assert, tempRoot, assetsDir); });
+                RunGroup("MultiSkin", delegate { MultiSkinTests.RunAll(Assert, tempRoot, assetsDir); });
             }
             catch (Exception ex)
             {

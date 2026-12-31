@@ -10,9 +10,11 @@ using AiQuotaPet.Storage;
 
 namespace AiQuotaPet.Agents.Codex.View
 {
-    public sealed class CodexPlaceholderView : ICharacterView, IResourceReleasable, IMirrorPolicy, IActionTiming, ICanvasLayoutInfo
+    public sealed class CodexPlaceholderView : ICharacterView, IResourceReleasable, IMirrorPolicy, IActionTiming, ICanvasLayoutInfo, ISkinViewValidation
     {
         private readonly IAssetSource _assets;
+        private readonly string _assetDir;
+        private readonly bool _strictHandheldOnly;
         private CharacterLayout _layout;
         private bool _useHandheldBoard;
         private string _layoutFallbackReason = "";
@@ -20,11 +22,20 @@ namespace AiQuotaPet.Agents.Codex.View
         private readonly Dictionary<string, Bitmap> _scaledCache = new Dictionary<string, Bitmap>();
         private readonly CodexPanelRenderer _panelRenderer = new CodexPanelRenderer();
 
-        public CodexPlaceholderView(IAssetSource assets)
+        public CodexPlaceholderView(IAssetSource assets) : this(assets, "codex/default", false)
+        {
+        }
+
+        public CodexPlaceholderView(IAssetSource assets, string assetDir, bool strictHandheldOnly)
         {
             _assets = assets;
-            _layout = LoadLayout(assets, out _useHandheldBoard, out _layoutFallbackReason);
+            _assetDir = string.IsNullOrEmpty(assetDir) ? "codex/default" : assetDir.Replace('\\', '/').TrimEnd('/');
+            _strictHandheldOnly = strictHandheldOnly;
+            _layout = LoadLayout(assets, _assetDir, strictHandheldOnly, out _useHandheldBoard, out _layoutFallbackReason);
         }
+
+        public bool LastFrameHasSprite { get; private set; }
+        public bool HasUsableSkinFrame { get { return _useHandheldBoard && LastFrameHasSprite && LayoutFallbackReason == ""; } }
 
         public CharacterLayout Layout { get { return _layout; } }
         public bool UseHandheldBoard { get { return _useHandheldBoard; } }
@@ -79,6 +90,7 @@ namespace AiQuotaPet.Agents.Codex.View
                     }
                     g.Restore(hState);
 
+                    LastFrameHasSprite = true;
                     List<Vec2> quad = _layout.Quads["panel"];
                     PointF[] screenQuad = new PointF[4];
                     for (int i = 0; i < 4; i++)
@@ -91,12 +103,15 @@ namespace AiQuotaPet.Agents.Codex.View
                     return;
                 }
 
+                LastFrameHasSprite = false;
+                if (_strictHandheldOnly) return;
                 _useHandheldBoard = false;
                 _layoutFallbackReason = "handheld_image_unavailable_restore_placeholder_layout";
                 _layout = CreateLegacyPlaceholderLayout();
                 ReleaseScaledCache();
             }
 
+            LastFrameHasSprite = false;
             float sx = surface.Width / (float)_layout.CanvasWidth;
             float sy = surface.Height / (float)_layout.CanvasHeight;
 
@@ -162,18 +177,19 @@ namespace AiQuotaPet.Agents.Codex.View
             }
         }
 
-        private static CharacterLayout LoadLayout(IAssetSource assets, out bool useHandheld, out string reason)
+        private static CharacterLayout LoadLayout(IAssetSource assets, string assetDir, bool strictOnly, out bool useHandheld, out string reason)
         {
             useHandheld = false;
             reason = "";
             CharacterLayout loaded;
             try
             {
-                loaded = LayoutLoader.LoadFromFile(assets.ResolvePath("codex/default/layout.json"));
+                loaded = LayoutLoader.LoadFromFile(assets.ResolvePath(assetDir + "/layout.json"));
             }
             catch (Exception ex)
             {
                 reason = "layout_load_failed:" + ex.GetType().Name;
+                if (strictOnly) throw new System.IO.InvalidDataException(reason, ex);
                 return CreateLegacyPlaceholderLayout();
             }
 
@@ -181,6 +197,7 @@ namespace AiQuotaPet.Agents.Codex.View
             if (errors.Count > 0)
             {
                 reason = "layout_invalid:" + string.Join(",", new List<string>(errors).ToArray());
+                if (strictOnly) throw new System.IO.InvalidDataException(reason);
                 return CreateLegacyPlaceholderLayout();
             }
 
@@ -189,14 +206,16 @@ namespace AiQuotaPet.Agents.Codex.View
                 && quad != null && quad.Count == 4 && loaded.Ring != null;
             if (!hasPanel)
             {
-                if (HasCompleteLegacyRegions(loaded)) return loaded;
                 reason = "layout_incomplete_use_placeholder";
+                if (strictOnly) throw new System.IO.InvalidDataException(reason);
+                if (HasCompleteLegacyRegions(loaded)) { reason = ""; return loaded; }
                 return CreateLegacyPlaceholderLayout();
             }
 
-            if (!CanDecode(assets, loaded.FallbackImage) && !CanDecode(assets, loaded.Images["normal"]))
+            if (!CanDecode(assets, assetDir, loaded.FallbackImage) && !CanDecode(assets, assetDir, loaded.Images["normal"]))
             {
                 reason = "handheld_no_usable_image";
+                if (strictOnly) throw new System.IO.InvalidDataException(reason);
                 return CreateLegacyPlaceholderLayout();
             }
 
@@ -212,12 +231,12 @@ namespace AiQuotaPet.Agents.Codex.View
                 && layout.Regions.ContainsKey("short_used") && layout.Regions["short_used"] != null;
         }
 
-        private static bool CanDecode(IAssetSource assets, string relImage)
+        private static bool CanDecode(IAssetSource assets, string assetDir, string relImage)
         {
             if (string.IsNullOrEmpty(relImage)) return false;
             try
             {
-                using (Image img = assets.LoadImage("codex/default/" + relImage)) return img != null && img.Width > 0;
+                using (Image img = assets.LoadImage(assetDir + "/" + relImage)) return img != null && img.Width > 0;
             }
             catch { return false; }
         }
@@ -260,14 +279,18 @@ namespace AiQuotaPet.Agents.Codex.View
 
         private Bitmap GetScaledSprite(string relImage, IDrawSurface surface)
         {
-            string fullRel = "codex/default/" + relImage;
+            string fullRel = _assetDir + "/" + relImage;
             string key = fullRel + "|" + surface.Width + "x" + surface.Height;
             Bitmap cached;
             if (_scaledCache.TryGetValue(key, out cached)) return cached;
 
             Bitmap scaled = TryCreateScaled(fullRel, surface);
             if (scaled == null && !string.IsNullOrEmpty(_layout.FallbackImage) && relImage != _layout.FallbackImage)
-                scaled = TryCreateScaled("codex/default/" + _layout.FallbackImage, surface);
+                scaled = TryCreateScaled(_assetDir + "/" + _layout.FallbackImage, surface);
+            string normalRel;
+            if (scaled == null && _strictHandheldOnly && _layout.Images != null && _layout.Images.TryGetValue("normal", out normalRel)
+                && !string.IsNullOrEmpty(normalRel) && normalRel != relImage && normalRel != _layout.FallbackImage)
+                scaled = TryCreateScaled(_assetDir + "/" + normalRel, surface);
             if (scaled == null) return null;
 
             ReleaseScaledCache();

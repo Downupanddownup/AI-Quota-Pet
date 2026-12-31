@@ -10,9 +10,10 @@ using AiQuotaPet.Storage;
 
 namespace AiQuotaPet.Agents.Kimi.View
 {
-    public sealed class KimiCharacterView : ICharacterView, IResourceReleasable, IMirrorPolicy, IActionTiming, ICanvasLayoutInfo
+    public sealed class KimiCharacterView : ICharacterView, IResourceReleasable, IMirrorPolicy, IActionTiming, ICanvasLayoutInfo, ISkinViewValidation
     {
         private readonly IAssetSource _assets;
+        private readonly string _assetDir;
         private readonly CharacterLayout _layout;
         private readonly Dictionary<string, Bitmap> _scaledCache = new Dictionary<string, Bitmap>();
         private readonly Dictionary<string, Bitmap> _rawCache = new Dictionary<string, Bitmap>();
@@ -22,12 +23,19 @@ namespace AiQuotaPet.Agents.Kimi.View
         private string _panelKey = "";
         private string _lastSide = "right";
 
-        public KimiCharacterView(IAssetSource assets)
+        public KimiCharacterView(IAssetSource assets) : this(assets, "kimi/default")
         {
-            _assets = assets;
-            _layout = LayoutLoader.LoadFromFile(assets.ResolvePath("kimi/default/layout.json"));
         }
 
+        public KimiCharacterView(IAssetSource assets, string assetDir)
+        {
+            _assets = assets;
+            _assetDir = string.IsNullOrEmpty(assetDir) ? "kimi/default" : assetDir.Replace('\\', '/').TrimEnd('/');
+            _layout = LayoutLoader.LoadFromFile(assets.ResolvePath(_assetDir + "/layout.json"));
+        }
+
+        private bool _lastSpriteDrawn;
+        public bool HasUsableSkinFrame { get { return _lastSpriteDrawn; } }
         public CharacterLayout Layout { get { return _layout; } }
         public int LayoutCanvasWidth { get { return _layout.CanvasWidth; } }
         public int LayoutCanvasHeight { get { return _layout.CanvasHeight; } }
@@ -76,7 +84,8 @@ namespace AiQuotaPet.Agents.Kimi.View
 
             string imageKey = ResolveImageKey(frame);
             string relPath = _layout.Images.ContainsKey(imageKey) ? _layout.Images[imageKey] : _layout.FallbackImage;
-            Bitmap sprite = GetScaledImage("kimi/default/" + relPath, surface, scale, mirror);
+            Bitmap sprite = GetScaledImage(_assetDir + "/" + relPath, surface, scale, mirror);
+            _lastSpriteDrawn = sprite != null;
             if (sprite != null)
             {
                 // Logical body rect is x=140..1164, y=0..1024 in the 1304x1024 canvas.

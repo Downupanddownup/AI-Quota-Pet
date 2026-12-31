@@ -1,9 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Threading;
 using System.Threading.Tasks;
 using AiQuotaPet.Contracts;
+using AiQuotaPet.Presentation;
 using AiQuotaPet.Storage;
+using AiQuotaPet.Windows;
 
 namespace AiQuotaPet.Core
 {
@@ -21,6 +25,11 @@ namespace AiQuotaPet.Core
         public IQuotaPolicy Policy;
         public IQuotaProvider Provider;
         public ICharacterView View;
+        public string ActiveSkinId = "default";
+        public SkinDescriptor ActiveSkin;
+        public string RuntimeDisabledReason = "";
+        public string RuntimeDisabledMessage = "";
+        public string LastSkinNotice = "";
         public bool Enabled = true;
         public QuotaSnapshot LastDisplaySnapshot;
         public QuotaSnapshot LastGoodBaseline;
@@ -52,6 +61,9 @@ namespace AiQuotaPet.Core
     public sealed class PetCore : IDisposable
     {
         private readonly object _gate = new object();
+        private readonly object _viewSync = new object();
+        private readonly SkinCatalog _skinCatalog = new SkinCatalog();
+        private readonly List<string> _pendingNotices = new List<string>();
         private readonly Dictionary<string, RuntimeSlot> _slots = new Dictionary<string, RuntimeSlot>();
         private readonly List<IAgentModule> _modules = new List<IAgentModule>();
         private readonly IWindowMatcher _matcher;
@@ -94,13 +106,22 @@ namespace AiQuotaPet.Core
         public bool AutoRefreshEnabled { get; set; }
         public event Action StateChanged;
         public event Action<string> SafeLogMessage;
+        public event Action<string> NoticeRequested;
 
         public PetCore(IEnumerable<IAgentModule> modules, IWindowMatcher matcher, IAssetSource assets, SettingsStore settingsStore)
+            : this(modules, matcher, assets, settingsStore, null)
+        {
+        }
+
+        public PetCore(IEnumerable<IAgentModule> modules, IWindowMatcher matcher, IAssetSource assets, SettingsStore settingsStore, SettingsLoadInfo preloadedSettings)
         {
             _matcher = matcher;
             _assets = assets;
             _settingsStore = settingsStore;
-            _settings = settingsStore != null ? settingsStore.Load() : new PetSettings();
+            SettingsLoadInfo loadInfo = preloadedSettings;
+            if (loadInfo == null) loadInfo = settingsStore != null ? settingsStore.LoadWithInfo() : new SettingsLoadInfo { Settings = new PetSettings(), Status = SettingsLoadStatus.MissingFile };
+            _settings = loadInfo.Settings ?? new PetSettings();
+            if (_settings.Skins == null) _settings.Skins = new Dictionary<string, string>();
             AutoRefreshEnabled = true;
 
             foreach (var m in modules)
@@ -113,17 +134,22 @@ namespace AiQuotaPet.Core
                     Module = m,
                     Descriptor = d,
                     Policy = m.CreatePolicy(),
-                    Enabled = _settings.IsEnabled(d.Id, true)
+                    Enabled = _settings.IsEnabled(d.Id, true),
+                    ActiveSkinId = d.DefaultSkin ?? "default"
                 };
                 _slots.Add(d.Id, slot);
+                InitializeSkinForSlotNoLock(slot, loadInfo.Status);
             }
+            if (settingsStore != null) settingsStore.Save(_settings);
         }
 
         public string CurrentAgentId { get { lock (_gate) return _currentAgentId; } }
         public int SizePx { get { lock (_gate) return _settings.SizePx; } }
         public string DockMode { get { lock (_gate) return _settings.DockMode; } }
+        public string DockAlignMode { get { lock (_gate) return _settings.DockAlignMode; } }
         public bool Flip { get { lock (_gate) return _settings.Flip; } }
         public bool IsPreviewActive { get { lock (_gate) return _previewActive; } }
+        public bool IsManualHoldActive { get { lock (_gate) return _manualHold; } }
         public bool HasActiveAnimation
         {
             get
@@ -138,7 +164,12 @@ namespace AiQuotaPet.Core
 
         public bool ShouldShowWindow
         {
-            get { lock (_gate) return _previewActive || (_currentAgentId != null && HasEnabledSlots()); }
+            get { lock (_gate) return _previewActive || (_currentAgentId != null && _slots.ContainsKey(_currentAgentId) && IsSlotUsableNoLock(_slots[_currentAgentId])); }
+        }
+
+        private static bool IsSlotUsableNoLock(RuntimeSlot s)
+        {
+            return s != null && s.Enabled && string.IsNullOrEmpty(s.RuntimeDisabledReason);
         }
 
         public IList<AgentDescriptor> GetAllDescriptors()
@@ -168,24 +199,55 @@ namespace AiQuotaPet.Core
 
         public bool IsAgentEnabled(string agentId)
         {
+            lock (_gate) { RuntimeSlot s; return _slots.TryGetValue(agentId, out s) && IsSlotUsableNoLock(s); }
+        }
+
+        public bool IsAgentUserEnabled(string agentId)
+        {
             lock (_gate) { RuntimeSlot s; return _slots.TryGetValue(agentId, out s) && s.Enabled; }
+        }
+
+        public string GetAgentRuntimeDisabledReason(string agentId)
+        {
+            lock (_gate) { RuntimeSlot s; return _slots.TryGetValue(agentId, out s) ? (s.RuntimeDisabledReason ?? "") : ""; }
+        }
+
+        public string GetActiveSkinId(string agentId)
+        {
+            lock (_gate) { RuntimeSlot s; return _slots.TryGetValue(agentId, out s) ? (s.ActiveSkinId ?? "") : ""; }
+        }
+
+        public string GetPreferredSkinId(string agentId)
+        {
+            lock (_gate)
+            {
+                string id;
+                return agentId != null && _settings.Skins.TryGetValue(agentId, out id) ? id : "";
+            }
         }
 
         public void StartupSelect(string preferredAgentId)
         {
+            var notices = new List<string>();
             lock (_gate)
             {
                 if (_disposed) return;
                 string target = null;
-                if (!string.IsNullOrEmpty(preferredAgentId) && _slots.ContainsKey(preferredAgentId) && _slots[preferredAgentId].Enabled)
+                if (!string.IsNullOrEmpty(preferredAgentId) && _slots.ContainsKey(preferredAgentId) && IsSlotUsableNoLock(_slots[preferredAgentId]))
                     target = preferredAgentId;
-                if (target == null && !string.IsNullOrEmpty(_settings.LastAgentId) && _slots.ContainsKey(_settings.LastAgentId) && _slots[_settings.LastAgentId].Enabled)
+                if (target == null && !string.IsNullOrEmpty(_settings.LastAgentId) && _slots.ContainsKey(_settings.LastAgentId) && IsSlotUsableNoLock(_slots[_settings.LastAgentId]))
                     target = _settings.LastAgentId;
                 if (target == null) foreach (var d in GetEnabledDescriptorsNoLock()) { target = d.Id; break; }
                 if (target != null) SwitchToNoLock(target, SelectionSource.Startup);
+                else _currentAgentId = null;
+                foreach (var s in _slots.Values)
+                {
+                    if (!string.IsNullOrEmpty(s.LastSkinNotice)) { notices.Add(s.LastSkinNotice); s.LastSkinNotice = ""; }
+                }
             }
             BeginRefreshCurrent();
             RaiseStateChanged();
+            foreach (string n in notices) RaiseNotice(n);
         }
 
         public void OnWindowFacts(WindowFacts w)
@@ -224,7 +286,7 @@ namespace AiQuotaPet.Core
                 }
 
                 var match = _matcher.Match(w, GetEnabledDescriptorsNoLock());
-                if (match.Kind == MatchKind.Hit && !string.IsNullOrEmpty(match.AgentId) && _slots[match.AgentId].Enabled)
+                if (match.Kind == MatchKind.Hit && !string.IsNullOrEmpty(match.AgentId) && _slots.ContainsKey(match.AgentId) && IsSlotUsableNoLock(_slots[match.AgentId]))
                 {
                     if (match.AgentId != _currentAgentId)
                     {
@@ -244,11 +306,17 @@ namespace AiQuotaPet.Core
 
         public bool SelectManual(string agentId, IntPtr baselineForegroundHwnd)
         {
+            RuntimeSlot existingSlot;
+            if (!_slots.TryGetValue(agentId, out existingSlot)) return false;
+            if (!IsSlotUsableNoLock(existingSlot))
+            {
+                if (GetAgentRuntimeDisabledReason(agentId).Length > 0) RetryAgentResources(agentId, null);
+            }
             bool ok = false;
             lock (_gate)
             {
                 RuntimeSlot slot;
-                if (_disposed || !_slots.TryGetValue(agentId, out slot) || !slot.Enabled) return false;
+                if (_disposed || !_slots.TryGetValue(agentId, out slot) || !IsSlotUsableNoLock(slot)) return false;
                 _manualHold = true;
                 _manualSelectedUtc = DateTime.UtcNow;
                 _manualBaselineHwnd = baselineForegroundHwnd;
@@ -272,6 +340,8 @@ namespace AiQuotaPet.Core
 
         private void SwitchToNoLock(string targetId, SelectionSource source)
         {
+            RuntimeSlot nextCheck;
+            if (!_slots.TryGetValue(targetId, out nextCheck) || !IsSlotUsableNoLock(nextCheck)) return;
             RuntimeSlot prev;
             if (!string.IsNullOrEmpty(_currentAgentId) && _slots.TryGetValue(_currentAgentId, out prev))
             {
@@ -342,7 +412,7 @@ namespace AiQuotaPet.Core
                 if (_disposed || string.IsNullOrEmpty(_currentAgentId)) return;
                 agentId = _currentAgentId;
                 slot = _slots[agentId];
-                if (!slot.Enabled) return;
+                if (!IsSlotUsableNoLock(slot)) return;
                 if (slot.IsUpdating)
                 {
                     if (forceManual) slot.RefreshAgainRequested = true;
@@ -548,7 +618,7 @@ namespace AiQuotaPet.Core
                     if (AutoRefreshEnabled && !string.IsNullOrEmpty(_currentAgentId) && _previewActive == false)
                     {
                         var cur = _slots[_currentAgentId];
-                        if (cur.Enabled && !cur.IsUpdating && cur.NextRefreshUtc <= now) refreshTarget = _currentAgentId;
+                        if (IsSlotUsableNoLock(cur) && !cur.IsUpdating && cur.NextRefreshUtc <= now) refreshTarget = _currentAgentId;
                     }
                 }
             }
@@ -560,9 +630,40 @@ namespace AiQuotaPet.Core
         public void EnableAgent(string agentId, bool enabled, WindowFacts currentForeground)
         {
             bool needSelect = false;
+            ICharacterView viewToDispose = null;
+            RuntimeSlot slot;
             lock (_gate)
             {
-                RuntimeSlot slot;
+                if (_disposed || !_slots.TryGetValue(agentId, out slot)) return;
+            }
+
+            if (enabled)
+            {
+                bool runtimeWasDisabled = GetAgentRuntimeDisabledReason(agentId).Length > 0;
+                if (runtimeWasDisabled || (slot.ActiveSkin == null && slot.Module is ISkinModule))
+                {
+                    RetrySlotSkinInternal(agentId, false);
+                    lock (_gate)
+                    {
+                        if (_disposed || !_slots.TryGetValue(agentId, out slot)) return;
+                        if (!string.IsNullOrEmpty(slot.RuntimeDisabledReason))
+                        {
+                            slot.Enabled = true;
+                            _settings.Enabled[agentId] = true;
+                            if (_settingsStore != null) _settingsStore.Save(_settings);
+                        }
+                    }
+                    if (GetAgentRuntimeDisabledReason(agentId).Length > 0)
+                    {
+                        RaiseStateChanged();
+                        RaiseNotice(slot.Descriptor.DisplayName + " 皮肤资源仍不可用，保持临时停用");
+                        return;
+                    }
+                }
+            }
+
+            lock (_gate)
+            {
                 if (_disposed || !_slots.TryGetValue(agentId, out slot)) return;
                 slot.Enabled = enabled;
                 _settings.Enabled[agentId] = enabled;
@@ -575,7 +676,7 @@ namespace AiQuotaPet.Core
                     slot.ActiveCts = null;
                     slot.IsUpdating = false;
                     if (slot.Provider != null) SuspendProviderAsync(slot.Provider);
-                    if (slot.View != null) { slot.View.Dispose(); slot.View = null; }
+                    if (slot.View != null) { viewToDispose = slot.View; slot.View = null; }
                     _shortAction = ShortActionKind.None;
                     _pendingAction = null;
 
@@ -586,25 +687,30 @@ namespace AiQuotaPet.Core
                         needSelect = true;
                     }
                 }
-                else if (_currentAgentId == null)
+                else if (_currentAgentId == null || !_slots.ContainsKey(_currentAgentId) || !IsSlotUsableNoLock(_slots[_currentAgentId]))
                 {
                     needSelect = true;
                 }
             }
+
+            if (viewToDispose != null) DisposeViewSerialized(viewToDispose);
 
             if (needSelect)
             {
                 string chosen = ResolveFallbackAfterEnableChange(currentForeground);
                 lock (_gate)
                 {
-                    if (chosen != null)
-                    {
-                        SwitchToNoLock(chosen, SelectionSource.Auto);
-                        BeginRefreshCurrent();
-                    }
+                    if (chosen != null) SwitchToNoLock(chosen, SelectionSource.Auto);
                 }
+                if (chosen != null) BeginRefreshCurrent();
             }
             RaiseStateChanged();
+        }
+
+        public bool RetryAgentResources(string agentId, WindowFacts currentForeground)
+        {
+            EnableAgent(agentId, true, currentForeground);
+            return IsAgentEnabled(agentId);
         }
 
         private string ResolveFallbackAfterEnableChange(WindowFacts currentForeground)
@@ -614,10 +720,10 @@ namespace AiQuotaPet.Core
                 if (currentForeground != null)
                 {
                     var m = _matcher.Match(currentForeground, GetEnabledDescriptorsNoLock());
-                    if (m.Kind == MatchKind.Hit && !string.IsNullOrEmpty(m.AgentId) && _slots[m.AgentId].Enabled) return m.AgentId;
+                    if (m.Kind == MatchKind.Hit && !string.IsNullOrEmpty(m.AgentId) && _slots.ContainsKey(m.AgentId) && IsSlotUsableNoLock(_slots[m.AgentId])) return m.AgentId;
                 }
-                if (!string.IsNullOrEmpty(_lastActiveEnabledId) && _slots[_lastActiveEnabledId].Enabled) return _lastActiveEnabledId;
-                if (!string.IsNullOrEmpty(_settings.LastAgentId) && _slots[_settings.LastAgentId].Enabled) return _settings.LastAgentId;
+                if (!string.IsNullOrEmpty(_lastActiveEnabledId) && _slots.ContainsKey(_lastActiveEnabledId) && IsSlotUsableNoLock(_slots[_lastActiveEnabledId])) return _lastActiveEnabledId;
+                if (!string.IsNullOrEmpty(_settings.LastAgentId) && _slots.ContainsKey(_settings.LastAgentId) && IsSlotUsableNoLock(_slots[_settings.LastAgentId])) return _settings.LastAgentId;
                 foreach (var d in GetEnabledDescriptorsNoLock()) return d.Id;
                 return null;
             }
@@ -646,15 +752,42 @@ namespace AiQuotaPet.Core
             RaiseStateChanged();
         }
 
+        public void SetDockAlignMode(string mode)
+        {
+            if (mode != "center" && mode != "edge") return;
+            lock (_gate)
+            {
+                if (_settings.DockAlignMode == mode) return;
+                _settings.DockAlignMode = mode;
+                if (_settingsStore != null) _settingsStore.Save(_settings);
+            }
+            RaiseStateChanged();
+        }
+
         public void SaveFreePosition(int x, int y)
         {
             lock (_gate)
             {
                 _settings.FreeX = x;
                 _settings.FreeY = y;
+                RuntimeSlot s = !string.IsNullOrEmpty(_currentAgentId) && _slots.ContainsKey(_currentAgentId) ? _slots[_currentAgentId] : null;
+                if (s != null && s.ActiveSkin != null)
+                {
+                    var sz = SkinGeometry.ComputeSize(s.ActiveSkin, _settings.SizePx, CurrentMirrorNoLock(s, _settings.DockMode));
+                    _settings.FreeBodyCenterX = (int)Math.Round(x + sz.CenterOffsetInWindowPx);
+                    _settings.FreeBodyBottomY = (int)Math.Round(y + sz.BodyBottomOffsetInWindowPx);
+                }
+                else
+                {
+                    _settings.FreeBodyCenterX = null;
+                    _settings.FreeBodyBottomY = null;
+                }
                 if (_settingsStore != null) _settingsStore.Save(_settings);
             }
         }
+
+        public int? FreeBodyCenterX { get { lock (_gate) return _settings.FreeBodyCenterX; } }
+        public int? FreeBodyBottomY { get { lock (_gate) return _settings.FreeBodyBottomY; } }
 
         public void SetFlip(bool flip)
         {
@@ -899,39 +1032,64 @@ namespace AiQuotaPet.Core
 
         public void DrawCurrent(IDrawSurface surface)
         {
-            ICharacterView view = null;
-            CharacterFrame frame = null;
-            lock (_gate)
+            lock (_viewSync)
             {
-                if (_disposed) return;
-                string id = _previewActive ? _previewAgentId : _currentAgentId;
-                RuntimeSlot s;
-                if (string.IsNullOrEmpty(id) || !_slots.TryGetValue(id, out s)) return;
-                EnsureViewNoLock(s);
-                view = s.View;
-                frame = BuildFrameNoLock(s, id);
+                ICharacterView view = null;
+                CharacterFrame frame = null;
+                lock (_gate)
+                {
+                    if (_disposed) return;
+                    string id = _previewActive ? _previewAgentId : _currentAgentId;
+                    RuntimeSlot s;
+                    if (string.IsNullOrEmpty(id) || !_slots.TryGetValue(id, out s)) return;
+                    if (!_previewActive && !IsSlotUsableNoLock(s)) return;
+                    EnsureViewNoLock(s);
+                    view = s.View;
+                    frame = view != null ? BuildFrameNoLock(s, id) : null;
+                }
+                if (view != null && frame != null) view.Draw(surface, frame);
             }
-            if (view != null && frame != null) view.Draw(surface, frame);
         }
 
         public CharacterFrame GetFrameSnapshot()
         {
-            lock (_gate)
+            lock (_viewSync)
             {
-                string id = _previewActive ? _previewAgentId : _currentAgentId;
-                if (string.IsNullOrEmpty(id)) return null;
-                RuntimeSlot s = _slots[id];
-                EnsureViewNoLock(s);
-                return BuildFrameNoLock(s, id);
+                lock (_gate)
+                {
+                    string id = _previewActive ? _previewAgentId : _currentAgentId;
+                    if (string.IsNullOrEmpty(id)) return null;
+                    RuntimeSlot s = _slots[id];
+                    if (!_previewActive && !IsSlotUsableNoLock(s)) return null;
+                    EnsureViewNoLock(s);
+                    if (s.View == null && !_previewActive) return null;
+                    return BuildFrameNoLock(s, id);
+                }
             }
         }
 
         private CharacterFrame BuildFrameNoLock(RuntimeSlot s, string id)
         {
-            bool mirror = s.View is IMirrorPolicy ? ((IMirrorPolicy)s.View).ResolveMirror(DockMode, Flip) : Flip;
+            bool mirror = s.View != null && s.View is IMirrorPolicy ? ((IMirrorPolicy)s.View).ResolveMirror(_settings.DockMode, _settings.Flip) : _settings.Flip;
             int cw = 1200, ch = 1024;
             var layoutHolder = s.View as ICanvasLayoutInfo;
             if (layoutHolder != null) { cw = layoutHolder.LayoutCanvasWidth; ch = layoutHolder.LayoutCanvasHeight; }
+            SkinDescriptor skin = s.ActiveSkin;
+
+            var frame = new CharacterFrame
+            {
+                AgentId = id,
+                SkinId = s.ActiveSkinId ?? "default",
+                BodyCenterX = skin != null ? skin.BodyCenterX : cw / 2f,
+                BodyTopY = skin != null ? skin.BodyTopY : 0f,
+                BodyBottomY = skin != null ? skin.BodyBottomY : ch,
+                UseBodyHeightScale = skin != null && skin.UseBodyHeightScale,
+                ActionMarginX = skin != null ? skin.ActionMarginX : 0f,
+                Mirror = mirror,
+                CanvasWidth = cw,
+                CanvasHeight = ch,
+                AttentionKeys = new List<string>()
+            };
 
             if (_previewActive)
             {
@@ -942,47 +1100,35 @@ namespace AiQuotaPet.Core
                     if (s.View is IActionTiming) dur = ((IActionTiming)s.View).GetActionDurationMs(_previewAction);
                     progress = (float)Math.Min(1.0, (DateTime.UtcNow - _previewActionStartedUtc).TotalMilliseconds / dur);
                 }
-                return new CharacterFrame
-                {
-                    AgentId = id,
-                    Snapshot = _previewSnapshot.Clone(),
-                    State = _previewState,
-                    ShortAction = _previewAction,
-                    ActionProgress = progress,
-                    ActionDeltaText = _previewDeltaText,
-                    IsUpdating = false,
-                    IsStale = _previewStale,
-                    IsExhaustedExplicit = _previewExhausted,
-                    Mirror = mirror,
-                    CanvasWidth = cw,
-                    CanvasHeight = ch,
-                    IsTestMode = true,
-                    AttentionKeys = new List<string>(_previewAttention),
-                    PreviewFreeze = _previewFreeze
-                };
+                frame.Snapshot = _previewSnapshot.Clone();
+                frame.State = _previewState;
+                frame.ShortAction = _previewAction;
+                frame.ActionProgress = progress;
+                frame.ActionDeltaText = _previewDeltaText;
+                frame.IsUpdating = false;
+                frame.IsStale = _previewStale;
+                frame.IsExhaustedExplicit = _previewExhausted;
+                frame.IsTestMode = true;
+                frame.AttentionKeys = new List<string>(_previewAttention);
+                frame.PreviewFreeze = _previewFreeze;
+                return frame;
             }
 
             float p = 0;
             if (_shortAction != ShortActionKind.None)
                 p = (float)Math.Min(1.0, Math.Max(0.0, (DateTime.UtcNow - _shortStartedUtc).TotalMilliseconds / Math.Max(1, _shortDurationMs)));
 
-            return new CharacterFrame
-            {
-                AgentId = id,
-                Snapshot = (s.LastDisplaySnapshot ?? new QuotaSnapshot { AgentId = id }).Clone(),
-                State = s.State,
-                ShortAction = _shortAction,
-                ActionProgress = p,
-                ActionDeltaText = _shortDeltaText,
-                IsUpdating = s.IsUpdating,
-                IsStale = s.IsStale,
-                IsExhaustedExplicit = s.ExhaustedExplicit,
-                Mirror = mirror,
-                CanvasWidth = cw,
-                CanvasHeight = ch,
-                IsTestMode = false,
-                AttentionKeys = new List<string>(s.AttentionKeys)
-            };
+            frame.Snapshot = (s.LastDisplaySnapshot ?? new QuotaSnapshot { AgentId = id }).Clone();
+            frame.State = s.State;
+            frame.ShortAction = _shortAction;
+            frame.ActionProgress = p;
+            frame.ActionDeltaText = _shortDeltaText;
+            frame.IsUpdating = s.IsUpdating;
+            frame.IsStale = s.IsStale;
+            frame.IsExhaustedExplicit = s.ExhaustedExplicit;
+            frame.IsTestMode = false;
+            frame.AttentionKeys = new List<string>(s.AttentionKeys);
+            return frame;
         }
 
         private void EnsureProviderNoLock(RuntimeSlot s)
@@ -992,13 +1138,437 @@ namespace AiQuotaPet.Core
 
         private void EnsureViewNoLock(RuntimeSlot s)
         {
-            if (s.View == null) s.View = s.Module.CreateView(_assets);
+            if (s.View != null) return;
+            if (!string.IsNullOrEmpty(s.RuntimeDisabledReason)) return;
+            if (s.ActiveSkin != null && s.Module is ISkinModule)
+            {
+                try { s.View = ((ISkinModule)s.Module).CreateView(_assets, s.ActiveSkin); }
+                catch (Exception ex) { s.View = null; s.RuntimeDisabledReason = "skin_view_create_failed"; s.RuntimeDisabledMessage = ex.GetType().Name; }
+                return;
+            }
+            s.View = s.Module.CreateView(_assets);
         }
 
-        private bool HasEnabledSlots()
+        // ---------------- Multi-skin management ----------------
+
+        private void InitializeSkinForSlotNoLock(RuntimeSlot slot, SettingsLoadStatus loadStatus)
         {
-            foreach (var s in _slots.Values) if (s.Enabled) return true;
-            return false;
+            if (!(slot.Module is ISkinModule))
+            {
+                slot.ActiveSkinId = slot.Descriptor.DefaultSkin ?? "default";
+                slot.ActiveSkin = null;
+                return;
+            }
+
+            string agentId = slot.Descriptor.Id;
+            var skins = _skinCatalog.GetSkins(_assets, slot.Module, true);
+            string preferred;
+            if (!_settings.Skins.TryGetValue(agentId, out preferred) || string.IsNullOrEmpty(preferred))
+            {
+                bool hasV2 = false;
+                foreach (var sk in skins) if (sk.SkinId == "v2") { hasV2 = true; break; }
+                preferred = hasV2 ? "v2" : (slot.Descriptor.DefaultSkin ?? "default");
+                _settings.Skins[agentId] = preferred;
+            }
+
+            string failReason;
+            ICharacterView view;
+            SkinDescriptor chosen = ChooseSkinCandidateNoLock(slot, skins, preferred, out view, out failReason);
+            if (chosen != null)
+            {
+                slot.ActiveSkin = chosen;
+                slot.ActiveSkinId = chosen.SkinId;
+                slot.View = view;
+                slot.RuntimeDisabledReason = "";
+                slot.RuntimeDisabledMessage = "";
+                if (!string.Equals(chosen.SkinId, preferred, StringComparison.Ordinal))
+                    slot.LastSkinNotice = slot.Descriptor.DisplayName + " 原皮肤不可用，暂用 " + chosen.DisplayName;
+            }
+            else
+            {
+                slot.ActiveSkin = null;
+                slot.ActiveSkinId = "";
+                slot.View = null;
+                slot.RuntimeDisabledReason = "skin_unavailable";
+                slot.RuntimeDisabledMessage = string.IsNullOrEmpty(failReason) ? "所有皮肤资源不可用" : failReason;
+                slot.LastSkinNotice = slot.Descriptor.DisplayName + " 所有皮肤不可用，已临时停用：" + slot.RuntimeDisabledMessage;
+            }
+        }
+
+        private SkinDescriptor ChooseSkinCandidateNoLock(RuntimeSlot slot, List<SkinDescriptor> skins, string preferredSkinId,
+            out ICharacterView createdView, out string failReason)
+        {
+            createdView = null;
+            var order = new List<string>();
+            if (!string.IsNullOrEmpty(preferredSkinId)) order.Add(preferredSkinId);
+            if (!order.Contains("default")) order.Add("default");
+            foreach (var s in skins) if (!order.Contains(s.SkinId)) order.Add(s.SkinId);
+
+            var reasons = new List<string>();
+            foreach (string id in order)
+            {
+                SkinDescriptor desc = null;
+                foreach (var s in skins) if (s.SkinId == id) { desc = s; break; }
+                if (desc == null) { reasons.Add(id + ":not_found"); continue; }
+                if (!desc.IsAvailable) { reasons.Add(id + ":" + desc.UnavailableReason); continue; }
+
+                ICharacterView candidate = null;
+                string why;
+                if (TryCreatePreflightView(slot, desc, out candidate, out why))
+                {
+                    createdView = candidate;
+                    failReason = "";
+                    return desc.Clone();
+                }
+                reasons.Add(id + ":" + why);
+                _skinCatalog.MarkUnavailable(slot.Descriptor.Id, id, why);
+            }
+            failReason = string.Join("; ", new List<string>(reasons).ToArray());
+            if (failReason.Length > 220) failReason = failReason.Substring(0, 220);
+            return null;
+        }
+
+        private bool TryCreatePreflightView(RuntimeSlot slot, SkinDescriptor desc, out ICharacterView candidate, out string reason)
+        {
+            candidate = null;
+            reason = "";
+            try
+            {
+                candidate = ((ISkinModule)slot.Module).CreateView(_assets, desc);
+                if (candidate == null) { reason = "null_view"; return false; }
+                bool mirror = candidate is IMirrorPolicy ? ((IMirrorPolicy)candidate).ResolveMirror(_settings.DockMode, _settings.Flip) : _settings.Flip;
+                var sample = MakeSampleSnapshot(slot.Descriptor.Id);
+                var f = new CharacterFrame
+                {
+                    AgentId = slot.Descriptor.Id,
+                    SkinId = desc.SkinId,
+                    Snapshot = sample,
+                    State = SustainedState.Normal,
+                    ShortAction = ShortActionKind.None,
+                    ActionProgress = 0f,
+                    IsTestMode = false,
+                    Mirror = mirror,
+                    CanvasWidth = candidate is ICanvasLayoutInfo ? ((ICanvasLayoutInfo)candidate).LayoutCanvasWidth : desc.CanvasWidth,
+                    CanvasHeight = candidate is ICanvasLayoutInfo ? ((ICanvasLayoutInfo)candidate).LayoutCanvasHeight : desc.CanvasHeight,
+                    BodyCenterX = desc.BodyCenterX,
+                    BodyTopY = desc.BodyTopY,
+                    BodyBottomY = desc.BodyBottomY,
+                    AttentionKeys = new List<string>()
+                };
+                var sz = SkinGeometry.ComputeSize(desc, 340, mirror);
+                using (var bmp = new Bitmap(sz.WindowWidth, sz.WindowHeight, PixelFormat.Format32bppArgb))
+                using (var ds = new DrawSurface(bmp))
+                {
+                    ds.Clear();
+                    candidate.Draw(ds, f);
+                }
+                if (candidate is ISkinViewValidation && !((ISkinViewValidation)candidate).HasUsableSkinFrame)
+                {
+                    reason = "skin_frame_unusable_or_placeholder";
+                    candidate.Dispose();
+                    candidate = null;
+                    return false;
+                }
+                if (candidate is IResourceReleasable) ((IResourceReleasable)candidate).ReleaseHeavyResources();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                reason = "preflight_exception:" + ex.GetType().Name;
+                if (candidate != null) { try { candidate.Dispose(); } catch { } candidate = null; }
+                return false;
+            }
+        }
+
+        private static QuotaSnapshot MakeSampleSnapshot(string agentId)
+        {
+            return new QuotaSnapshot
+            {
+                AgentId = agentId,
+                ScopeKey = "skin-preflight",
+                ModeKey = "preflight",
+                ObservedAtUtc = DateTime.UtcNow,
+                Status = SnapshotStatus.Ok,
+                Metrics = new List<MetricValue>
+                {
+                    new MetricValue { Key = "long_used", Label = agentId == "kimi" ? "月已用" : "周已用", Unit = "%", Value = 43, ValueKind = "used", PeriodMinutes = 10080, Status = MetricStatus.Ok },
+                    new MetricValue { Key = "long_remaining", Label = agentId == "kimi" ? "月剩余" : "周剩余", Unit = "%", Value = 57, ValueKind = "remaining", PeriodMinutes = 10080, Status = MetricStatus.Ok },
+                    new MetricValue { Key = "short_used", Label = "5h已用", Unit = "%", Value = 31, ValueKind = "used", PeriodMinutes = 300, Status = MetricStatus.Ok }
+                }
+            };
+        }
+
+        public List<SkinMenuItemInfo> GetSkinMenuItems(string agentId, bool rescan)
+        {
+            var result = new List<SkinMenuItemInfo>();
+            lock (_gate)
+            {
+                RuntimeSlot slot;
+                if (!_slots.TryGetValue(agentId, out slot)) return result;
+                var skins = _skinCatalog.GetSkins(_assets, slot.Module, rescan);
+                string pref = GetPreferredSkinIdNoLock(agentId);
+                string active = slot.ActiveSkinId ?? "";
+                foreach (var sk in skins)
+                {
+                    result.Add(new SkinMenuItemInfo
+                    {
+                        SkinId = sk.SkinId,
+                        DisplayName = sk.DisplayName,
+                        IsActive = sk.SkinId == active,
+                        IsPreferred = sk.SkinId == pref,
+                        IsAvailable = sk.IsAvailable,
+                        Reason = sk.UnavailableReason ?? ""
+                    });
+                }
+            }
+            return result;
+        }
+
+        private string GetPreferredSkinIdNoLock(string agentId)
+        {
+            string v;
+            return _settings.Skins != null && _settings.Skins.TryGetValue(agentId, out v) ? (v ?? "") : "";
+        }
+
+        private bool SaveSettingsNoLock()
+        {
+            if (_settingsStore == null) return true;
+            return _settingsStore.Save(_settings);
+        }
+
+        public bool SelectSkin(string agentId, string skinId)
+        {
+            if (string.IsNullOrEmpty(agentId) || !SkinCatalog.IsSafeSkinId(skinId)) return false;
+            RuntimeSlot slot;
+            lock (_gate)
+            {
+                if (_disposed || !_slots.TryGetValue(agentId, out slot)) return false;
+                if (_previewActive)
+                {
+                    RaiseNotice("演出预览期间不能换肤");
+                    return false;
+                }
+            }
+
+            if (!(slot.Module is ISkinModule))
+            {
+                string defId = slot.Descriptor.DefaultSkin ?? "default";
+                return string.Equals(skinId, defId, StringComparison.Ordinal);
+            }
+            var skins = _skinCatalog.GetSkins(_assets, slot.Module, true);
+            string activeId;
+            string prefId;
+            lock (_gate)
+            {
+                activeId = slot.ActiveSkinId ?? "";
+                prefId = GetPreferredSkinIdNoLock(agentId);
+                if (_previewActive)
+                {
+                    RaiseNotice("演出预览期间不能换肤");
+                    return false;
+                }
+            }
+
+            if (string.Equals(skinId, activeId, StringComparison.Ordinal))
+            {
+                if (string.Equals(prefId, skinId, StringComparison.Ordinal)) return true;
+                bool savedNow;
+                lock (_gate)
+                {
+                    _settings.Skins[agentId] = skinId;
+                    savedNow = SaveSettingsNoLock();
+                }
+                if (!savedNow) RaiseNotice("已确认当前皮肤，但设置保存失败，重启后可能不保留");
+                RaiseStateChanged();
+                return savedNow;
+            }
+
+            SkinDescriptor desc = null;
+            foreach (var s in skins) if (s.SkinId == skinId) { desc = s; break; }
+            if (desc == null || !desc.IsAvailable)
+            {
+                string why = desc != null && !string.IsNullOrEmpty(desc.UnavailableReason) ? desc.UnavailableReason : "not_found";
+                RaiseNotice("目标皮肤不可用，已保持原皮肤：" + why);
+                return false;
+            }
+
+            ICharacterView candidate;
+            string failWhy;
+            if (!TryCreatePreflightView(slot, desc, out candidate, out failWhy))
+            {
+                _skinCatalog.MarkUnavailable(agentId, skinId, failWhy);
+                RaiseNotice("皮肤 " + desc.DisplayName + " 加载失败，已保持原皮肤（" + failWhy + "）");
+                return false;
+            }
+
+            ICharacterView oldView = null;
+            bool committed = false;
+            bool saved = false;
+            lock (_viewSync)
+            {
+                lock (_gate)
+                {
+                    RuntimeSlot cur;
+                    if (!_disposed && !_previewActive && _slots.TryGetValue(agentId, out cur) && object.ReferenceEquals(cur, slot)
+                        && string.Equals(slot.ActiveSkinId ?? "", activeId, StringComparison.Ordinal))
+                    {
+                        oldView = slot.View;
+                        slot.View = candidate;
+                        slot.ActiveSkin = desc.Clone();
+                        slot.ActiveSkinId = desc.SkinId;
+                        slot.RuntimeDisabledReason = "";
+                        slot.RuntimeDisabledMessage = "";
+                        _settings.Skins[agentId] = skinId;
+                        if (_currentAgentId == agentId)
+                        {
+                            _shortAction = ShortActionKind.None;
+                            _pendingAction = null;
+                            _shortDeltaText = "";
+                            _pendingDeltaText = "";
+                        }
+                        saved = SaveSettingsNoLock();
+                        committed = true;
+                    }
+                }
+                if (oldView != null && !object.ReferenceEquals(oldView, candidate)) DisposeViewDirect(oldView);
+            }
+
+            if (!committed)
+            {
+                DisposeViewDirect(candidate);
+                return false;
+            }
+            if (!saved) RaiseNotice("皮肤已切换，但选择记录保存失败，重启后可能不保留");
+            RaiseStateChanged();
+            return saved;
+        }
+
+        private bool RetrySlotSkinInternal(string agentId, bool updatePreference)
+        {
+            RuntimeSlot slot;
+            lock (_gate)
+            {
+                if (_disposed || !_slots.TryGetValue(agentId, out slot) || !(slot.Module is ISkinModule)) return false;
+            }
+            var skins = _skinCatalog.GetSkins(_assets, slot.Module, true);
+            string preferred;
+            lock (_gate) { preferred = GetPreferredSkinIdNoLock(agentId); }
+
+            ICharacterView candidate;
+            string failReason;
+            SkinDescriptor chosen = ChooseSkinCandidateNoLock(slot, skins, preferred, out candidate, out failReason);
+            if (chosen == null)
+            {
+                lock (_gate)
+                {
+                    slot.RuntimeDisabledReason = "skin_unavailable";
+                    slot.RuntimeDisabledMessage = failReason;
+                }
+                return false;
+            }
+
+            ICharacterView oldView = null;
+            bool ok = false;
+            lock (_viewSync)
+            {
+                lock (_gate)
+                {
+                    if (!_disposed && _slots.ContainsKey(agentId))
+                    {
+                        oldView = slot.View;
+                        slot.View = candidate;
+                        slot.ActiveSkin = chosen;
+                        slot.ActiveSkinId = chosen.SkinId;
+                        slot.RuntimeDisabledReason = "";
+                        slot.RuntimeDisabledMessage = "";
+                        if (updatePreference) _settings.Skins[agentId] = chosen.SkinId;
+                        if (_currentAgentId == agentId) { _shortAction = ShortActionKind.None; _pendingAction = null; }
+                        ok = true;
+                    }
+                }
+                if (oldView != null && !object.ReferenceEquals(oldView, candidate)) DisposeViewDirect(oldView);
+            }
+            if (!ok) DisposeViewDirect(candidate);
+            return ok;
+        }
+
+        private bool CurrentMirrorNoLock(RuntimeSlot s, string dockMode)
+        {
+            if (s.View != null && s.View is IMirrorPolicy) return ((IMirrorPolicy)s.View).ResolveMirror(dockMode, _settings.Flip);
+            string renderer = s.ActiveSkin != null ? s.ActiveSkin.Renderer : "";
+            return SkinGeometry.ResolveMirrorForRenderer(renderer, dockMode, _settings.Flip);
+        }
+
+        public Rectangle GetWindowLayout(string dockModeOverride, Rectangle workArea)
+        {
+            lock (_gate)
+            {
+                string dockMode = dockModeOverride ?? _settings.DockMode;
+                string alignMode = _settings.DockAlignMode;
+                int sizePx = _settings.SizePx;
+                RuntimeSlot s = null;
+                string id = _previewActive ? _previewAgentId : _currentAgentId;
+                if (!string.IsNullOrEmpty(id) && _slots.TryGetValue(id, out s))
+                {
+                    if (!_previewActive && !IsSlotUsableNoLock(s)) s = null;
+                }
+                SkinDescriptor activeSkin = s != null ? s.ActiveSkin : null;
+                if (activeSkin == null)
+                {
+                    activeSkin = new SkinDescriptor
+                    {
+                        AgentId = s != null ? s.Descriptor.Id : "codex",
+                        SkinId = "default",
+                        CanvasWidth = 1717,
+                        CanvasHeight = 1373,
+                        BodyCenterX = 858.5f,
+                        BodyTopY = 0f,
+                        BodyBottomY = 1373f,
+                        Renderer = "codex-handheld"
+                    };
+                }
+                bool mirror = s != null ? CurrentMirrorNoLock(s, dockMode) : SkinGeometry.ResolveMirrorForRenderer(activeSkin.Renderer, dockMode, _settings.Flip);
+                var cur = SkinGeometry.ComputeSize(activeSkin, sizePx, mirror);
+
+                int? expX = _settings.FreeBodyCenterX;
+                int? expY = _settings.FreeBodyBottomY;
+                if ((!expX.HasValue || !expY.HasValue) && _settings.FreeX.HasValue && _settings.FreeY.HasValue)
+                {
+                    expX = (int)Math.Round(_settings.FreeX.Value + cur.CenterOffsetInWindowPx);
+                    expY = (int)Math.Round(_settings.FreeY.Value + cur.BodyBottomOffsetInWindowPx);
+                    _settings.FreeBodyCenterX = expX;
+                    _settings.FreeBodyBottomY = expY;
+                    SaveSettingsNoLock();
+                }
+
+                double maxLeft = cur.LeftOuterExtentPx(8);
+                double maxRight = cur.RightOuterExtentPx(8);
+                foreach (var slot in _slots.Values)
+                {
+                    if (!IsSlotUsableNoLock(slot) || !(slot.Module is ISkinModule)) continue;
+                    foreach (var sk in _skinCatalog.GetSkins(_assets, slot.Module, false))
+                    {
+                        if (!sk.IsAvailable) continue;
+                        bool m = SkinGeometry.ResolveMirrorForRenderer(sk.Renderer, dockMode, _settings.Flip);
+                        var other = SkinGeometry.ComputeSize(sk, sizePx, m);
+                        maxLeft = Math.Max(maxLeft, other.LeftOuterExtentPx(8));
+                        maxRight = Math.Max(maxRight, other.RightOuterExtentPx(8));
+                    }
+                }
+
+                return SkinGeometry.WindowBoundsForSkin(cur, dockMode, alignMode, maxLeft, maxRight, workArea, expX, expY);
+            }
+        }
+
+        private void DisposeViewDirect(ICharacterView view)
+        {
+            if (view == null) return;
+            try { view.Dispose(); } catch { }
+        }
+
+        private void DisposeViewSerialized(ICharacterView view)
+        {
+            lock (_viewSync) { DisposeViewDirect(view); }
         }
 
         private void RaiseStateChanged()
@@ -1007,8 +1577,18 @@ namespace AiQuotaPet.Core
             if (h != null) h();
         }
 
+        private void RaiseNotice(string message)
+        {
+            if (string.IsNullOrEmpty(message)) return;
+            var sl = SafeLogMessage;
+            if (sl != null) sl(message);
+            var h = NoticeRequested;
+            if (h != null) h(message);
+        }
+
         public void Dispose()
         {
+            var views = new List<ICharacterView>();
             lock (_gate)
             {
                 if (_disposed) return;
@@ -1016,11 +1596,14 @@ namespace AiQuotaPet.Core
                 foreach (var slot in _slots.Values)
                 {
                     try { if (slot.ActiveCts != null) slot.ActiveCts.Cancel(); } catch { }
-                    try { if (slot.View != null) slot.View.Dispose(); } catch { }
+                    if (slot.View != null) { views.Add(slot.View); slot.View = null; }
                     try { if (slot.Provider != null) slot.Provider.Dispose(); } catch { }
                 }
             }
+            lock (_viewSync)
+            {
+                foreach (var v in views) DisposeViewDirect(v);
+            }
         }
-
     }
 }
