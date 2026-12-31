@@ -1,0 +1,3 @@
+﻿image: "C:\Users\io2o\.ai-clipboard-image-cache\shot-20261231-214911.png";
+
+我发现豆包可以用透明背景哎，这个是不是更好一点？不用你抠图了。

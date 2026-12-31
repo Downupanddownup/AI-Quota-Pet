@@ -1,0 +1,8 @@
+﻿"C:\NotSystem\project\AI-Quota-Pet\need\基础信息\参考图\龙娘\龙娘全身图-其他.png"
+"C:\NotSystem\project\AI-Quota-Pet\need\基础信息\参考图\龙娘\龙娘半身3.png"
+"C:\NotSystem\project\AI-Quota-Pet\need\基础信息\参考图\龙娘\龙娘半身4.png"
+"C:\NotSystem\project\AI-Quota-Pet\need\基础信息\参考图\龙娘\龙娘全身2.png"
+
+等一下，我从网上又找了一些其他的那些龙娘的图，你可以借这些图看看能不能提取出一些公共元素出来。
+
+然后再结合你前面的那些分析，然后谈谈看，有没有什么新的想法？关于如何设计。
