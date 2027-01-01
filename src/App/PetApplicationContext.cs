@@ -21,6 +21,7 @@ namespace AiQuotaPet.App
         private readonly ForegroundMonitor _monitor;
         private readonly NotifyIcon _tray;
         private readonly ContextMenuStrip _menu;
+        private readonly ToolTip _hoverTip;
         private readonly Timer _uiTimer;
         private readonly SafeLog _log;
         private IntPtr _lastAppForegroundHwnd = IntPtr.Zero;
@@ -41,6 +42,7 @@ namespace AiQuotaPet.App
         private DateTime _transStartedUtc;
         private double _transFinalDurationMs;
         private bool _transLastCompletedNaturally;
+        private string _lastHoverText = "";
 
         public PetApplicationContext(string settingsDir, bool codexPersistentSession) : this(settingsDir, codexPersistentSession, null, null, true)
         {
@@ -57,7 +59,8 @@ namespace AiQuotaPet.App
             var settings = loadInfo.Settings;
             var assets = new AssetSource(!string.IsNullOrEmpty(assetsDirOverride) ? assetsDirOverride : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets"));
             var matcher = new ExactProcessMatcher();
-            var modules = modulesOverride != null ? new List<IAgentModule>(modulesOverride) : AgentCatalog.CreateModules(settings.LowRemainingPercent, codexPersistentSession);
+            var modules = modulesOverride != null ? new List<IAgentModule>(modulesOverride)
+                : AgentCatalog.CreateModules(settings.LowRemainingPercent, codexPersistentSession, settings.DeepSeekLowBalanceCny, dir);
 
             _core = new PetCore(modules, matcher, assets, store, loadInfo);
             _core.SafeLogMessage += msg => _log.Write(msg);
@@ -85,6 +88,7 @@ namespace AiQuotaPet.App
             try { if (File.Exists(iconPath)) icon = new Icon(iconPath); } catch { }
             _tray = new NotifyIcon { Text = "AI Quota Pet", Icon = icon, Visible = true, ContextMenuStrip = _menu };
             _tray.DoubleClick += (s, e) => _core.RefreshCurrentNow();
+            _hoverTip = new ToolTip { AutoPopDelay = 15000, InitialDelay = 500, ReshowDelay = 200, ShowAlways = true, IsBalloon = false };
 
             _monitor = new ForegroundMonitor(90);
             _monitor.ForegroundSettled += OnForegroundSettled;
@@ -339,6 +343,7 @@ namespace AiQuotaPet.App
             bool want = _core.ShouldShowWindow;
             if (want && !_window.Visible) _window.Show();
             else if (!want && _window.Visible) _window.Hide();
+            _core.SetWindowVisible(_window.Visible);
         }
 
         private Rectangle WorkAreaForMode(string dockMode)
@@ -405,6 +410,16 @@ namespace AiQuotaPet.App
                 }
                 catch { }
             }
+            UpdateHoverTooltip();
+        }
+
+        private void UpdateHoverTooltip()
+        {
+            string text = "";
+            try { text = _core.GetAgentUiHoverText() ?? ""; } catch { text = ""; }
+            if (string.Equals(text, _lastHoverText, StringComparison.Ordinal)) return;
+            _lastHoverText = text;
+            try { _hoverTip.SetToolTip(_window, text); } catch { }
         }
 
         private void ShowMenu(Point screenPt)
@@ -509,21 +524,13 @@ namespace AiQuotaPet.App
             _menu.Items.Add(posMenu);
 
             var testMenu = new ToolStripMenuItem(_core.IsPreviewActive ? "演出测试（测试中）" : "演出测试");
-            AddPreviewItem(testMenu, "预览：常态（停留）", "normal");
-            AddPreviewItem(testMenu, "预览：见底（停留，周剩余57%/5h已用98%）", "low");
-            AddPreviewItem(testMenu, "预览：耗尽（停留）", "exhausted");
-            AddPreviewItem(testMenu, "预览：离线（停留）", "offline");
-            AddPreviewItem(testMenu, "预览：入场定格", "enter_freeze");
-            AddPreviewItem(testMenu, "播放一次：入场", "enter_play");
-            AddPreviewItem(testMenu, "预览：消耗定格（数字先更新）", "consume_freeze");
-            AddPreviewItem(testMenu, "播放一次：消耗", "consume_play");
-            testMenu.DropDownItems.Add(new ToolStripSeparator());
-            AddPreviewItem(testMenu, "场景：入场时已见底", "enter_low");
-            AddPreviewItem(testMenu, "场景：连续消耗后耗尽", "consume_to_exhausted");
-            AddPreviewItem(testMenu, "场景：离线后恢复", "offline_recover");
-            AddPreviewItem(testMenu, "场景：动作打断与收敛（模拟）", "switch_interrupt");
-            AddPreviewItem(testMenu, "对照：Kimi 额外钱包面板", "wallet");
-            AddPreviewItem(testMenu, "对照：部分读数缺失", "partial_missing");
+            foreach (PreviewMenuItem item in _core.GetPreviewMenuItems())
+            {
+                if (item == null || string.IsNullOrEmpty(item.ScenarioId)) continue;
+                if (item.SeparatorBefore) testMenu.DropDownItems.Add(new ToolStripSeparator());
+                string sid = item.ScenarioId;
+                testMenu.DropDownItems.Add(new ToolStripMenuItem(item.Label, null, (s, e) => _core.PreviewScenario(sid)));
+            }
             testMenu.DropDownItems.Add(new ToolStripSeparator());
             var exitTest = new ToolStripMenuItem("退出测试，恢复真实状态");
             exitTest.Click += (s, e) => _core.ExitPreview();
@@ -587,17 +594,13 @@ namespace AiQuotaPet.App
             if (!_window.IsSnapping && !_window.IsDragging) ReapplyDesktopLayout();
         }
 
-        private void AddPreviewItem(ToolStripMenuItem parent, string text, string scenario)
-        {
-            string id = scenario;
-            parent.DropDownItems.Add(new ToolStripMenuItem(text, null, (s, e) => _core.PreviewScenario(id)));
-        }
-
         private string BuildSummaryText()
         {
             if (_core.IsPreviewActive) return "当前：测试预览（不影响真实额度）";
             var f = _core.GetFrameSnapshot();
             if (f == null || string.IsNullOrEmpty(f.AgentId)) return "当前：全部角色已关闭（从托盘启用）";
+            string moduleSummary = _core.GetAgentUiSummary(f);
+            if (!string.IsNullOrEmpty(moduleSummary)) return moduleSummary;
             var l = f.Snapshot.GetMetric("long_used");
             var s = f.Snapshot.GetMetric("short_used");
             string lv = l != null && l.Value.HasValue ? Math.Round(l.Value.Value).ToString() + "%" : "--";
@@ -612,6 +615,7 @@ namespace AiQuotaPet.App
             _exiting = true;
             DisposeTransitionResources();
             try { _uiTimer.Stop(); } catch { }
+            try { _hoverTip.RemoveAll(); _hoverTip.Dispose(); } catch { }
             _tray.Visible = false;
             _tray.Dispose();
             _monitor.Dispose();
@@ -626,6 +630,7 @@ namespace AiQuotaPet.App
             if (disposing)
             {
                 try { DisposeTransitionResources(); } catch { }
+                try { _hoverTip.RemoveAll(); _hoverTip.Dispose(); } catch { }
                 try { _tray.Visible = false; _tray.Dispose(); } catch { }
                 try { _monitor.Dispose(); } catch { }
                 try { _core.Dispose(); } catch { }

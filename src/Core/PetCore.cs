@@ -39,6 +39,8 @@ namespace AiQuotaPet.Core
         public bool IsUpdating;
         public bool IsStale;
         public bool RefreshAgainRequested;
+        public bool PendingAutoRefresh;
+        public long ActiveRequestActivation;
         public int RequestSeq;
         public CancellationTokenSource ActiveCts;
         public DateTime NextRefreshUtc = DateTime.MinValue;
@@ -75,6 +77,7 @@ namespace AiQuotaPet.Core
         private string _lastActiveEnabledId;
         private long _activationSeq;
         private bool _disposed;
+        private bool _windowVisible = true;
 
         private ShortActionKind _shortAction = ShortActionKind.None;
         private int? _sizePreviewPx;
@@ -350,8 +353,11 @@ namespace AiQuotaPet.Core
             {
                 if (prev.ActiveCts != null) { try { prev.ActiveCts.Cancel(); } catch { } }
                 prev.RequestSeq++;
+                prev.RefreshAgainRequested = false;
+                prev.PendingAutoRefresh = false;
                 var oldProvider = prev.Provider;
                 if (oldProvider != null) SuspendProviderAsync(oldProvider);
+                NotifyRuntimeDeactivatedNoLock(prev);
             }
 
             _activationSeq++;
@@ -369,6 +375,7 @@ namespace AiQuotaPet.Core
             RuntimeSlot next = _slots[targetId];
             EnsureViewNoLock(next);
             next.NextRefreshUtc = DateTime.UtcNow.AddSeconds(next.PeriodicRefreshSeconds);
+            NotifyRuntimeActivatedNoLock(next);
 
 
             if (_settingsStore != null) _settingsStore.Save(_settings);
@@ -382,6 +389,20 @@ namespace AiQuotaPet.Core
                 try { provider.SuspendAsync().GetAwaiter().GetResult(); }
                 catch { }
             }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+        }
+
+        private static void NotifyRuntimeDeactivatedNoLock(RuntimeSlot slot)
+        {
+            if (slot == null || slot.Policy == null) return;
+            var aware = slot.Policy as IAgentRuntimeAware;
+            if (aware != null) { try { aware.OnAgentDeactivated(); } catch { } }
+        }
+
+        private static void NotifyRuntimeActivatedNoLock(RuntimeSlot slot)
+        {
+            if (slot == null || slot.Policy == null) return;
+            var aware = slot.Policy as IAgentRuntimeAware;
+            if (aware != null) { try { aware.OnAgentActivated(); } catch { } }
         }
 
         public void RefreshCurrentNow()
@@ -410,9 +431,16 @@ namespace AiQuotaPet.Core
                 agentId = _currentAgentId;
                 slot = _slots[agentId];
                 if (!IsSlotUsableNoLock(slot)) return;
+                if (!_windowVisible) return;
                 if (slot.IsUpdating)
                 {
                     if (forceManual) slot.RefreshAgainRequested = true;
+                    else
+                    {
+                        bool activeStillCurrent = slot.ActiveRequestActivation == _activationSeq &&
+                            slot.ActiveCts != null && !slot.ActiveCts.IsCancellationRequested;
+                        if (!activeStillCurrent) slot.PendingAutoRefresh = true;
+                    }
                     return;
                 }
                 EnsureProviderNoLock(slot);
@@ -420,6 +448,8 @@ namespace AiQuotaPet.Core
                 cts = new CancellationTokenSource();
                 slot.ActiveCts = cts;
                 slot.IsUpdating = true;
+                slot.PendingAutoRefresh = false;
+                slot.ActiveRequestActivation = _activationSeq;
                 requestId = ++slot.RequestSeq;
                 slot.PeriodicRefreshSeconds = 30;
                 activation = _activationSeq;
@@ -434,6 +464,7 @@ namespace AiQuotaPet.Core
                 catch (Exception ex) { failure = ex; }
 
                 bool runAgain = false;
+                bool runAutoAgain = false;
                 bool applyChanged = false;
                 lock (_gate)
                 {
@@ -445,6 +476,7 @@ namespace AiQuotaPet.Core
                     {
                         slot.ActiveCts = null;
                         slot.IsUpdating = false;
+                        slot.ActiveRequestActivation = 0;
                     }
 
                     if (stillOwner && failure != null && !(failure is OperationCanceledException))
@@ -454,21 +486,23 @@ namespace AiQuotaPet.Core
                     {
                         ApplySnapshotNoLock(slot, result);
                         applyChanged = true;
-                        if (slot.RefreshAgainRequested)
-                        {
-                            slot.RefreshAgainRequested = false;
-                            runAgain = true;
-                        }
                     }
-                    else if (slot.RefreshAgainRequested && _currentAgentId == agentId && !_disposed)
+                    bool currentTarget = _currentAgentId == agentId && !_disposed;
+                    if (slot.RefreshAgainRequested && currentTarget)
                     {
                         slot.RefreshAgainRequested = false;
                         runAgain = true;
+                    }
+                    if (!runAgain && slot.PendingAutoRefresh && currentTarget)
+                    {
+                        slot.PendingAutoRefresh = false;
+                        runAutoAgain = true;
                     }
                 }
 
                 try { cts.Dispose(); } catch { }
                 if (runAgain) BeginRefreshCurrent(true);
+                else if (runAutoAgain) BeginRefreshCurrent(false);
                 if (applyChanged) RaiseStateChanged();
             }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
         }
@@ -480,7 +514,8 @@ namespace AiQuotaPet.Core
             slot.State = decision.State;
             slot.AttentionKeys = new List<string>(decision.AttentionKeys);
             slot.ExhaustedExplicit = decision.State == SustainedState.Exhausted;
-            slot.NextRefreshUtc = DateTime.UtcNow.AddSeconds(slot.PeriodicRefreshSeconds);
+            int retrySeconds = result.RetryAfterSeconds > 0 ? result.RetryAfterSeconds : slot.PeriodicRefreshSeconds;
+            slot.NextRefreshUtc = DateTime.UtcNow.AddSeconds(retrySeconds);
 
             if (result.HasUsableMetrics)
             {
@@ -488,7 +523,9 @@ namespace AiQuotaPet.Core
                 slot.LastGoodBaseline = QuotaComparer.MergeBaseline(slot.LastGoodBaseline, result);
                 slot.LastDisplaySnapshot = result.Clone();
             }
-            else if (result.Status != SnapshotStatus.NotLoggedIn && slot.LastGoodBaseline != null && slot.LastGoodBaseline.HasUsableMetrics)
+            else if (result.Status != SnapshotStatus.NotLoggedIn && result.Status != SnapshotStatus.AuthInvalid &&
+                     result.Status != SnapshotStatus.IdentityUnconfirmed &&
+                     slot.LastGoodBaseline != null && slot.LastGoodBaseline.HasUsableMetrics)
             {
                 // Transient failure: keep last good numbers marked stale, never turn unknown into zero.
                 slot.IsStale = true;
@@ -612,7 +649,7 @@ namespace AiQuotaPet.Core
                         changed = true;
                     }
 
-                    if (AutoRefreshEnabled && !string.IsNullOrEmpty(_currentAgentId) && _previewActive == false)
+                    if (AutoRefreshEnabled && _windowVisible && !string.IsNullOrEmpty(_currentAgentId) && _previewActive == false)
                     {
                         var cur = _slots[_currentAgentId];
                         if (IsSlotUsableNoLock(cur) && !cur.IsUpdating && cur.NextRefreshUtc <= now) refreshTarget = _currentAgentId;
@@ -622,6 +659,37 @@ namespace AiQuotaPet.Core
 
             if (refreshTarget != null) BeginRefreshCurrent(false);
             if (changed) RaiseStateChanged();
+        }
+
+        public bool WindowVisible { get { lock (_gate) return _windowVisible; } }
+
+        /// <summary>Set by the application shell; hidden windows must not issue new provider reads.</summary>
+        public void SetWindowVisible(bool visible)
+        {
+            bool showRefresh = false;
+            lock (_gate)
+            {
+                if (_disposed || _windowVisible == visible) return;
+                _windowVisible = visible;
+                RuntimeSlot cur = null;
+                if (!string.IsNullOrEmpty(_currentAgentId)) _slots.TryGetValue(_currentAgentId, out cur);
+                if (!visible)
+                {
+                    if (cur != null)
+                    {
+                        if (cur.ActiveCts != null) { try { cur.ActiveCts.Cancel(); } catch { } }
+                        if (cur.Policy is IAgentRuntimeAware)
+                        {
+                            try { ((IAgentRuntimeAware)cur.Policy).OnWindowHidden(); } catch { }
+                        }
+                    }
+                }
+                else
+                {
+                    showRefresh = !_previewActive && cur != null && IsSlotUsableNoLock(cur);
+                }
+            }
+            if (showRefresh) BeginRefreshCurrent(false);
         }
 
         public void EnableAgent(string agentId, bool enabled, WindowFacts currentForeground)
@@ -672,6 +740,8 @@ namespace AiQuotaPet.Core
                     if (slot.ActiveCts != null) { try { slot.ActiveCts.Cancel(); } catch { } }
                     slot.ActiveCts = null;
                     slot.IsUpdating = false;
+                    slot.PendingAutoRefresh = false;
+                    slot.RefreshAgainRequested = false;
                     if (slot.Provider != null) SuspendProviderAsync(slot.Provider);
                     if (slot.View != null) { viewToDispose = slot.View; slot.View = null; }
                     _shortAction = ShortActionKind.None;
@@ -681,6 +751,7 @@ namespace AiQuotaPet.Core
                     {
                         _activationSeq++;
                         _currentAgentId = null;
+                        NotifyRuntimeDeactivatedNoLock(slot);
                         needSelect = true;
                     }
                 }
@@ -853,6 +924,53 @@ namespace AiQuotaPet.Core
             PreviewScenarioCore(scenarioId, agentId);
         }
 
+        public IList<PreviewMenuItem> GetPreviewMenuItems()
+        {
+            lock (_gate)
+            {
+                string target = ResolvePreviewTargetNoLock();
+                RuntimeSlot s;
+                if (target != null && _slots.TryGetValue(target, out s) && s.Module is IQuotaPreviewProvider)
+                {
+                    try
+                    {
+                        IList<PreviewMenuItem> items = ((IQuotaPreviewProvider)s.Module).GetPreviewItems();
+                        if (items != null && items.Count > 0) return new List<PreviewMenuItem>(items);
+                    }
+                    catch { }
+                }
+                return BuildLegacyPreviewMenu();
+            }
+        }
+
+        private string ResolvePreviewTargetNoLock()
+        {
+            string target = !string.IsNullOrEmpty(_currentAgentId) ? _currentAgentId : null;
+            if (target == null) foreach (var d in GetEnabledDescriptorsNoLock()) { target = d.Id; break; }
+            if (target == null) foreach (var m in _modules) { target = m.Describe().Id; break; }
+            return target;
+        }
+
+        private static List<PreviewMenuItem> BuildLegacyPreviewMenu()
+        {
+            var items = new List<PreviewMenuItem>();
+            items.Add(new PreviewMenuItem { Label = "预览：常态（停留）", ScenarioId = "normal" });
+            items.Add(new PreviewMenuItem { Label = "预览：见底（停留，周剩余57%/5h已用98%）", ScenarioId = "low" });
+            items.Add(new PreviewMenuItem { Label = "预览：耗尽（停留）", ScenarioId = "exhausted" });
+            items.Add(new PreviewMenuItem { Label = "预览：离线（停留）", ScenarioId = "offline" });
+            items.Add(new PreviewMenuItem { Label = "预览：入场定格", ScenarioId = "enter_freeze" });
+            items.Add(new PreviewMenuItem { Label = "播放一次：入场", ScenarioId = "enter_play" });
+            items.Add(new PreviewMenuItem { Label = "预览：消耗定格（数字先更新）", ScenarioId = "consume_freeze" });
+            items.Add(new PreviewMenuItem { Label = "播放一次：消耗", ScenarioId = "consume_play" });
+            items.Add(new PreviewMenuItem { Label = "场景：入场时已见底", ScenarioId = "enter_low", SeparatorBefore = true });
+            items.Add(new PreviewMenuItem { Label = "场景：连续消耗后耗尽", ScenarioId = "consume_to_exhausted" });
+            items.Add(new PreviewMenuItem { Label = "场景：离线后恢复", ScenarioId = "offline_recover" });
+            items.Add(new PreviewMenuItem { Label = "场景：动作打断与收敛（模拟）", ScenarioId = "switch_interrupt" });
+            items.Add(new PreviewMenuItem { Label = "对照：Kimi 额外钱包面板", ScenarioId = "wallet" });
+            items.Add(new PreviewMenuItem { Label = "对照：部分读数缺失", ScenarioId = "partial_missing" });
+            return items;
+        }
+
         private void PreviewScenarioCore(string scenarioId, string explicitAgentId)
         {
             lock (_gate)
@@ -882,7 +1000,38 @@ namespace AiQuotaPet.Core
                 _previewFreezeProgress = 0.4f;
                 _previewDeltaText = "";
                 _previewStale = false;
+                _previewSnapshot = null;
+                _previewExhausted = false;
+                _previewAttention = new List<string>();
 
+                var modulePreview = _slots[target].Module as IQuotaPreviewProvider;
+                if (modulePreview != null)
+                {
+                    QuotaPreviewScenario sc = null;
+                    try { sc = modulePreview.CreatePreview(scenarioId); } catch { sc = null; }
+                    if (sc == null || sc.Snapshot == null)
+                    {
+                        _previewActive = false;
+                        _previewSnapshot = null;
+                        _previewSteps = new List<PreviewStep>();
+                        _previewAction = ShortActionKind.None;
+                    }
+                    else
+                    {
+                        _previewSnapshot = sc.Snapshot.Clone();
+                        _previewSnapshot.AgentId = target;
+                        _previewState = sc.State;
+                        _previewAction = sc.Action;
+                        _previewFreeze = sc.Freeze;
+                        _previewFreezeProgress = sc.FreezeProgress;
+                        _previewDeltaText = sc.DeltaText ?? "";
+                        _previewStale = sc.Stale;
+                        _previewExhausted = sc.State == SustainedState.Exhausted;
+                        _previewAttention = new List<string>();
+                    }
+                }
+                else
+                {
                 switch (scenarioId)
                 {
                     case "normal":
@@ -973,6 +1122,7 @@ namespace AiQuotaPet.Core
                     default:
                         SetPreviewSnapshotNoLock(43, 31, false, false, null);
                         break;
+                }
                 }
             }
             RaiseStateChanged();
@@ -1104,6 +1254,42 @@ namespace AiQuotaPet.Core
                     return BuildFrameNoLock(s, id);
                 }
             }
+        }
+
+        /// <summary>Module-owned tray/menu summary; null when the current module uses the legacy percentage path.</summary>
+        public string GetAgentUiSummary(CharacterFrame frame)
+        {
+            if (frame == null || string.IsNullOrEmpty(frame.AgentId)) return null;
+            IAgentModule module = null;
+            lock (_gate)
+            {
+                RuntimeSlot s;
+                if (_slots.TryGetValue(frame.AgentId, out s)) module = s.Module;
+            }
+            IAgentUiTextProvider p = module as IAgentUiTextProvider;
+            if (p == null) return null;
+            try { return p.BuildSummary(frame); } catch { return null; }
+        }
+
+        public string GetAgentUiHoverText()
+        {
+            CharacterFrame frame = GetFrameSnapshot();
+            return GetAgentUiSummaryText(frame, true);
+        }
+
+        private string GetAgentUiSummaryText(CharacterFrame frame, bool hover)
+        {
+            if (frame == null || string.IsNullOrEmpty(frame.AgentId)) return "";
+            IAgentModule module = null;
+            lock (_gate)
+            {
+                RuntimeSlot s;
+                if (_slots.TryGetValue(frame.AgentId, out s)) module = s.Module;
+            }
+            IAgentUiTextProvider p = module as IAgentUiTextProvider;
+            if (p == null) return "";
+            try { return hover ? (p.BuildHoverText(frame) ?? "") : (p.BuildSummary(frame) ?? ""); }
+            catch { return ""; }
         }
 
         private CharacterFrame BuildFrameNoLock(RuntimeSlot s, string id)

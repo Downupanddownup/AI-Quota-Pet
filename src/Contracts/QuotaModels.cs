@@ -17,7 +17,9 @@ namespace AiQuotaPet.Contracts
         Partial = 1,
         NotLoggedIn = 2,
         Timeout = 3,
-        Unavailable = 4
+        Unavailable = 4,
+        AuthInvalid = 5,
+        IdentityUnconfirmed = 6
     }
 
     public enum SustainedState
@@ -75,6 +77,8 @@ namespace AiQuotaPet.Contracts
         public int? PeriodMinutes { get; set; }
         public DateTime? ResetsAtUtc { get; set; }
         public MetricStatus Status { get; set; }
+        /// <summary>Exact source decimal string for a currency metric (never parsed as a double for accounting).</summary>
+        public string RawValue { get; set; }
 
         public MetricValue()
         {
@@ -94,7 +98,7 @@ namespace AiQuotaPet.Contracts
             {
                 Key = Key, Label = Label, Unit = Unit, Value = Value,
                 ValueKind = ValueKind, PeriodMinutes = PeriodMinutes,
-                ResetsAtUtc = ResetsAtUtc, Status = Status
+                ResetsAtUtc = ResetsAtUtc, Status = Status, RawValue = RawValue
             };
         }
     }
@@ -108,12 +112,20 @@ namespace AiQuotaPet.Contracts
         public SnapshotStatus Status { get; set; }
         public string ErrorCode { get; set; }
         public List<MetricValue> Metrics { get; set; }
+        /// <summary>Optional hint for the scheduler; 0 keeps the normal refresh period.</summary>
+        public int RetryAfterSeconds { get; set; }
+        /// <summary>Exact decimal strings keyed by metric key for modules that need sub-cent precision.</summary>
+        public Dictionary<string, string> RawMetrics { get; set; }
+        /// <summary>Optional module-owned display/context strings keyed by name.</summary>
+        public Dictionary<string, string> Info { get; set; }
 
         public QuotaSnapshot()
         {
             ScopeKey = "";
             ModeKey = "default";
             Metrics = new List<MetricValue>();
+            RawMetrics = new Dictionary<string, string>();
+            Info = new Dictionary<string, string>();
         }
 
         public MetricValue GetMetric(string key)
@@ -138,9 +150,12 @@ namespace AiQuotaPet.Contracts
             var copy = new QuotaSnapshot
             {
                 AgentId = AgentId, ScopeKey = ScopeKey, ModeKey = ModeKey,
-                ObservedAtUtc = ObservedAtUtc, Status = Status, ErrorCode = ErrorCode
+                ObservedAtUtc = ObservedAtUtc, Status = Status, ErrorCode = ErrorCode,
+                RetryAfterSeconds = RetryAfterSeconds
             };
             foreach (var m in Metrics) copy.Metrics.Add(m.Clone());
+            if (RawMetrics != null) foreach (var kv in RawMetrics) copy.RawMetrics[kv.Key] = kv.Value;
+            if (Info != null) foreach (var kv in Info) copy.Info[kv.Key] = kv.Value;
             return copy;
         }
 

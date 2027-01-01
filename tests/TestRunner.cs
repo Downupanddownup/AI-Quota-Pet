@@ -52,6 +52,7 @@ namespace AiQuotaPet.Tests
                 RunGroup("CodexHandheldBoard", delegate { CodexHandheldTests.RunAll(Assert, tempRoot, assetsDir); });
                 RunGroup("MultiSkin", delegate { MultiSkinTests.RunAll(Assert, tempRoot, assetsDir); });
                 RunGroup("SizeAndTransition", delegate { SizeAndTransitionTests.RunAll(Assert, tempRoot, assetsDir); });
+                RunGroup("DeepSeek", delegate { DeepSeekTests.RunAll(Assert, tempRoot, assetsDir); });
                 }
             }
             catch (Exception ex)
@@ -78,6 +79,7 @@ namespace AiQuotaPet.Tests
         {
             if (onlyGroup == "SizeAndTransition") RunGroup("SizeAndTransition", delegate { SizeAndTransitionTests.RunAll(Assert, tempRoot, assetsDir); });
             else if (onlyGroup == "MultiSkin") RunGroup("MultiSkin", delegate { MultiSkinTests.RunAll(Assert, tempRoot, assetsDir); });
+            else if (onlyGroup == "DeepSeek") RunGroup("DeepSeek", delegate { DeepSeekTests.RunAll(Assert, tempRoot, assetsDir); });
             else throw new ArgumentException("Unknown --only group: " + onlyGroup);
         }
 
@@ -269,7 +271,7 @@ namespace AiQuotaPet.Tests
 
         private static void TestLayoutsAndSecurity(string assetsDir)
         {
-            string[] agents = { "kimi", "codex" };
+            string[] agents = { "kimi", "codex", "deepseek" };
             foreach (string a in agents)
             {
                 string dir = Path.Combine(assetsDir, a, "default");
@@ -304,7 +306,8 @@ namespace AiQuotaPet.Tests
             var catalog = AiQuotaPet.App.AgentCatalog.CreateModules(10, true);
             var ids = new HashSet<string>();
             foreach (var m in catalog) ids.Add(m.Describe().Id);
-            Assert(catalog.Count == 2 && ids.Count == 2, "AgentCatalog registers Kimi and Codex with unique IDs");
+            Assert(catalog.Count == 3 && ids.Count == 3 && ids.Contains("kimi") && ids.Contains("codex") && ids.Contains("deepseek"),
+                "AgentCatalog registers Kimi, Codex and DeepSeek with unique IDs");
 
             var src = new AssetSource(assetsDir);
             bool blocked = false;

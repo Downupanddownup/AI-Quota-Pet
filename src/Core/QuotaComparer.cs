@@ -110,6 +110,15 @@ namespace AiQuotaPet.Core
             result.ObservedAtUtc = current.ObservedAtUtc;
             result.Status = current.Status;
             result.ErrorCode = current.ErrorCode;
+            result.RetryAfterSeconds = current.RetryAfterSeconds;
+            if (current.RawMetrics != null)
+            {
+                foreach (var kv in current.RawMetrics) result.RawMetrics[kv.Key] = kv.Value;
+            }
+            if (current.Info != null)
+            {
+                foreach (var kv in current.Info) result.Info[kv.Key] = kv.Value;
+            }
             foreach (var cm in current.Metrics)
             {
                 if (!cm.IsUsable) continue;

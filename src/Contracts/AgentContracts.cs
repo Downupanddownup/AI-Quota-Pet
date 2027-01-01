@@ -77,4 +77,45 @@ namespace AiQuotaPet.Contracts
         Image LoadImage(string relativePath);
         string ReadText(string relativePath);
     }
+
+    /// <summary>Optional lifecycle signals for modules that need to suppress replay animations on entry/hide.</summary>
+    public interface IAgentRuntimeAware
+    {
+        void OnAgentActivated();
+        void OnAgentDeactivated();
+        void OnWindowHidden();
+    }
+
+    /// <summary>Optional module-owned tray summary and detailed hover text.</summary>
+    public interface IAgentUiTextProvider
+    {
+        string BuildSummary(CharacterFrame frame);
+        string BuildHoverText(CharacterFrame frame);
+    }
+
+    public sealed class PreviewMenuItem
+    {
+        public string Label { get; set; }
+        public string ScenarioId { get; set; }
+        public bool SeparatorBefore { get; set; }
+    }
+
+    public sealed class QuotaPreviewScenario
+    {
+        public QuotaSnapshot Snapshot { get; set; }
+        public SustainedState State { get; set; }
+        public ShortActionKind Action { get; set; }
+        public bool Freeze { get; set; }
+        public float FreezeProgress { get; set; }
+        public string DeltaText { get; set; }
+        public bool Stale { get; set; }
+        public QuotaPreviewScenario() { DeltaText = ""; FreezeProgress = 0.4f; }
+    }
+
+    /// <summary>Optional module-owned preview scenarios (avoids hard-coded percentage samples for currency modules).</summary>
+    public interface IQuotaPreviewProvider
+    {
+        IList<PreviewMenuItem> GetPreviewItems();
+        QuotaPreviewScenario CreatePreview(string scenarioId);
+    }
 }

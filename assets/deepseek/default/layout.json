@@ -1,0 +1,58 @@
+{
+ "FormatVersion": 1,
+ "AgentId": "deepseek",
+ "CanvasWidth": 1789,
+ "CanvasHeight": 1318,
+ "PivotX": 894.5,
+ "PivotY": 1318,
+ "MirrorCharacters": false,
+ "Images": {
+  "normal": "images/normal.png",
+  "enter": "images/normal.png",
+  "low": "images/low.png",
+  "offline": "images/offline.png",
+  "consume": "images/consume.png"
+ },
+ "FallbackImage": "images/fallback.png",
+ "Regions": {},
+ "Quads": {
+  "panel": [
+   {
+    "X": 666.96,
+    "Y": 922.32
+   },
+   {
+    "X": 1009.29,
+    "Y": 888.46
+   },
+   {
+    "X": 1025.04,
+    "Y": 1047.68
+   },
+   {
+    "X": 682.71,
+    "Y": 1081.54
+   }
+  ]
+ },
+ "Ring": {
+  "Cx": 894.5,
+  "Cy": 659,
+  "Radius": 100,
+  "StrokeWidth": 8
+ },
+ "Actions": {
+  "enter": {
+   "DurationMs": 680,
+   "OffsetX": 0,
+   "OffsetY": -22,
+   "ScaleDelta": 0
+  },
+  "consume": {
+   "DurationMs": 860,
+   "OffsetX": 8,
+   "OffsetY": 0,
+   "ScaleDelta": 0
+  }
+ }
+}

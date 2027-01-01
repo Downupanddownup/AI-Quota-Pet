@@ -21,6 +21,7 @@ namespace AiQuotaPet.Storage
         public int? FreeBodyBottomY { get; set; }
         public bool Flip { get; set; }
         public double LowRemainingPercent { get; set; }
+        public double DeepSeekLowBalanceCny { get; set; }
 
         public PetSettings()
         {
@@ -37,6 +38,7 @@ namespace AiQuotaPet.Storage
             FreeBodyBottomY = null;
             Flip = false;
             LowRemainingPercent = 10.0;
+            DeepSeekLowBalanceCny = 20.0;
         }
 
         public bool IsEnabled(string agentId, bool defaultValue)
@@ -134,6 +136,8 @@ namespace AiQuotaPet.Storage
             if (s.SizePx < 240 || s.SizePx > 1400) s.SizePx = 454;
             if (s.DockMode != "left" && s.DockMode != "right" && s.DockMode != "none") s.DockMode = "right";
             if (s.LowRemainingPercent <= 0 || s.LowRemainingPercent > 50) s.LowRemainingPercent = 10.0;
+            if (double.IsNaN(s.DeepSeekLowBalanceCny) || double.IsInfinity(s.DeepSeekLowBalanceCny) ||
+                s.DeepSeekLowBalanceCny <= 0 || s.DeepSeekLowBalanceCny > 1000000.0) s.DeepSeekLowBalanceCny = 20.0;
             return s;
         }
 
