@@ -38,6 +38,7 @@ namespace AiQuotaPet.Tests
             TestCoreIntegration(c, root, assetsDir);
             TestQuickSwitchAndVisibility(c, root, assetsDir);
             TestViewAndPreview(c, root, assetsDir);
+            TestBoardFormatTiers(c);
             TestIsolationAndSettings(c, root, assetsDir);
         }
 
@@ -564,6 +565,30 @@ namespace AiQuotaPet.Tests
                 c(core.GetFrameSnapshot().IsTestMode && core.GetFrameSnapshot().State == SustainedState.Offline, "DeepSeek offline preview works");
                 core.ExitPreview();
             }
+        }
+
+        // ---------------- board tiered currency format ----------------
+
+        private static void TestBoardFormatTiers(Action<bool, string> c)
+        {
+            c(DeepSeekUiText.FormatBoardBalance(82.94m) == "¥82.94" &&
+              DeepSeekUiText.FormatBoardBalance(999.99m) == "¥999.99",
+                "board balance keeps exact two decimals below 1000");
+            c(DeepSeekUiText.FormatBoardBalance(1000m) == "¥1.00K" &&
+              DeepSeekUiText.FormatBoardBalance(1314m) == "¥1.31K" &&
+              DeepSeekUiText.FormatBoardBalance(1315m) == "¥1.32K" &&
+              DeepSeekUiText.FormatBoardBalance(12340m) == "¥12.3K",
+                "board balance uses fixed-length K tiers for thousands");
+            c(DeepSeekUiText.FormatBoardBalance(100000m) == "¥100K" &&
+              DeepSeekUiText.FormatBoardBalance(300100m) == "¥300K" &&
+              DeepSeekUiText.FormatBoardBalance(1234567m) == "¥1.23M",
+                "board balance uses integer K for hundred-thousands and M for millions");
+            c(DeepSeekUiText.FormatBoardToday(45.2m) == "¥45.20" &&
+              DeepSeekUiText.FormatBoardToday(123.45m) == "¥123.45" &&
+              DeepSeekUiText.FormatBoardToday(1234m) == "¥1.23K",
+                "board today keeps exact decimals for normal amounts and tiers only for extreme values");
+            c(DeepSeekUiText.FormatYuan(1234.5m) == "¥1,234.50",
+                "exact FormatYuan for hover and summary remains unchanged");
         }
 
         // ---------------- isolation / settings ----------------

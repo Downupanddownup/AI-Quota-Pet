@@ -35,6 +35,22 @@ namespace AiQuotaPet.Agents.DeepSeek.View
             return "¥" + value.ToString("N2", CultureInfo.InvariantCulture);
         }
 
+        public static string FormatBoardBalance(decimal value)
+        {
+            if (value < 1000m) return FormatYuan(value);
+            CultureInfo ci = CultureInfo.InvariantCulture;
+            if (value < 10000m) return "¥" + (value / 1000m).ToString("0.00", ci) + "K";
+            if (value < 100000m) return "¥" + (value / 1000m).ToString("0.0", ci) + "K";
+            if (value < 1000000m) return "¥" + (value / 1000m).ToString("0", ci) + "K";
+            return "¥" + (value / 1000000m).ToString("0.00", ci) + "M";
+        }
+
+        public static string FormatBoardToday(decimal value)
+        {
+            if (value < 1000m) return FormatYuan(value);
+            return FormatBoardBalance(value);
+        }
+
         public static string FormatAmount(QuotaSnapshot snapshot, string key)
         {
             decimal v;

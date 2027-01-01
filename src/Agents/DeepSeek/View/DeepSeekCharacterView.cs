@@ -13,22 +13,22 @@ namespace AiQuotaPet.Agents.DeepSeek.View
     /// <summary>Draws the five supplied whale-girl images and overlays the two-line tablet text (never mirrored glyphs).</summary>
     public sealed class DeepSeekCharacterView : ICharacterView, IResourceReleasable, IMirrorPolicy, IActionTiming, ICanvasLayoutInfo, ISkinViewValidation, IBodyBottomAnchorPolicy
     {
-        private const float TabletCenterX = 846f;
-        private const float TabletCenterY = 985f;
-        private const float TabletRotation = -5.65f;
-        private const float TabletLeft = -168f;
-        private const float TabletRight = 170f;
-        private const float BalanceRowY = -47f;
-        private const float TodayRowY = 40f;
-        private const float BalanceMaxWidth = 246f;
-        private const float TodayMaxWidth = 199f;
+        private const float LabelFontSize = 33f;
+        private const float AmountFontSize = 58f;
+        private const float MinLabelAmountGap = 36f;
+        private const float LabelStartX = -157f;
+        private const float AmountRightX = 168f;
+        private static readonly Color BarColor = Color.FromArgb(86, 218, 255);
+        private static readonly Color LabelColor = Color.FromArgb(110, 230, 255);
+        private static readonly Color AmountColor = Color.White;
+        private static readonly Color LabelShadowColor = Color.FromArgb(150, 0, 8, 20);
+        private static readonly Color AmountShadowColor = Color.FromArgb(150, 0, 0, 0);
 
         private readonly IAssetSource _assets;
         private readonly string _assetDir;
         private readonly CharacterLayout _layout;
         private readonly Dictionary<string, Bitmap> _rawCache = new Dictionary<string, Bitmap>();
         private readonly Dictionary<string, Bitmap> _scaledCache = new Dictionary<string, Bitmap>();
-        private readonly Font _labelFont;
         private string _lastDockSide = "right";
         private bool _lastSpriteDrawn;
 
@@ -39,7 +39,6 @@ namespace AiQuotaPet.Agents.DeepSeek.View
             _assets = assets;
             _assetDir = string.IsNullOrEmpty(assetDir) ? "deepseek/default" : assetDir.Replace('\\', '/').TrimEnd('/');
             _layout = LayoutLoader.LoadFromFile(assets.ResolvePath(_assetDir + "/layout.json"));
-            _labelFont = new Font("Microsoft YaHei UI", 32f, FontStyle.Regular, GraphicsUnit.Pixel);
         }
 
         public CharacterLayout Layout { get { return _layout; } }
@@ -106,51 +105,93 @@ namespace AiQuotaPet.Agents.DeepSeek.View
             }
             g.Restore(state);
 
-            DrawTabletText(g, frame, surface, sx, sy, ox, oy);
+            DrawTabletText(g, frame, sx, sy, ox, oy);
             if (frame.IsTestMode) DrawTestBadge(g, surface);
         }
 
-        private void DrawTabletText(Graphics g, CharacterFrame frame, IDrawSurface surface, float sx, float sy, float ox, float oy)
+        private void DrawTabletText(Graphics g, CharacterFrame frame, float sx, float sy, float ox, float oy)
         {
+            List<Vec2> quad;
+            if (_layout.Quads == null || !_layout.Quads.TryGetValue("panel", out quad) || quad == null || quad.Count != 4) return;
+
             decimal balance, today;
             bool hasBalance = DeepSeekUiText.TryGetAmount(frame, DeepSeekProtocol.MetricBalance, out balance);
             bool hasToday = DeepSeekUiText.TryGetAmount(frame, DeepSeekProtocol.MetricTodayRecorded, out today);
-            string balanceText = hasBalance ? DeepSeekUiText.FormatYuan(balance) : "—";
-            string todayText = hasToday ? DeepSeekUiText.FormatYuan(today) : "—";
-            // The compact label is only for the smallest preset; hover/tooltip always keeps the full wording.
-            bool compact = surface.Height < 380f;
-            string todayLabel = compact ? "今日" : "今日已记";
+            string balanceText = hasBalance ? DeepSeekUiText.FormatBoardBalance(balance) : "—";
+            string todayText = hasToday ? DeepSeekUiText.FormatBoardToday(today) : "—";
 
-            GraphicsState state = g.Save();
-            float logicalCenterX = frame.Mirror ? _layout.CanvasWidth - TabletCenterX : TabletCenterX;
-            g.TranslateTransform(logicalCenterX * sx + ox, TabletCenterY * sy + oy);
-            g.RotateTransform(frame.Mirror ? -TabletRotation : TabletRotation);
+            float cx = 0f, cy = 0f;
+            for (int i = 0; i < 4; i++) { cx += quad[i].X; cy += quad[i].Y; }
+            cx *= 0.25f; cy *= 0.25f;
+            float angle = (float)(Math.Atan2(quad[1].Y - quad[0].Y, quad[1].X - quad[0].X) * 180.0 / Math.PI);
+
+            GraphicsState panelState = g.Save();
+            float logicalCenterX = frame.Mirror ? _layout.CanvasWidth - cx : cx;
+            g.TranslateTransform(logicalCenterX * sx + ox, cy * sy + oy);
+            g.RotateTransform(frame.Mirror ? -angle : angle);
             g.ScaleTransform(sx, sy);
 
-            DrawRow(g, "余额", balanceText, BalanceRowY, BalanceMaxWidth, 56f, Brushes.White);
-            DrawRow(g, todayLabel, todayText, TodayRowY, TodayMaxWidth, 43f, Brushes.LightSkyBlue);
-            g.Restore(state);
+            using (var bar1 = DrawUtil.RoundRect(-180f, -62f, 9f, 38f, 4.5f))
+            using (var bar2 = DrawUtil.RoundRect(-180f, 24f, 9f, 38f, 4.5f))
+            using (var barBrush = new SolidBrush(BarColor))
+            {
+                g.FillPath(barBrush, bar1);
+                g.FillPath(barBrush, bar2);
+            }
+
+            using (var fl = new Font("Microsoft YaHei UI", LabelFontSize, FontStyle.Bold, GraphicsUnit.Pixel))
+            {
+                DrawLeftLabel(g, "余额", fl, -43f);
+                DrawLeftLabel(g, "今日已记", fl, 43f);
+                DrawProtectedAmount(g, "余额", balanceText, fl, -43f);
+                DrawProtectedAmount(g, "今日已记", todayText, fl, 43f);
+            }
+
+            g.Restore(panelState);
         }
 
-        private void DrawRow(Graphics g, string label, string value, float centerY, float maxWidth, float startSize, Brush brush)
+        private static void DrawLeftLabel(Graphics g, string label, Font font, float centerY)
         {
-            g.DrawString(label, _labelFont, brush, TabletLeft, centerY - 23f);
-            float size = startSize;
-            Font font;
-            SizeF measured;
-            while (true)
+            using (var fmt = (StringFormat)StringFormat.GenericTypographic.Clone())
+            using (var lb = new SolidBrush(LabelColor))
+            using (var sb = new SolidBrush(LabelShadowColor))
             {
-                font = new Font("Segoe UI", size, FontStyle.Bold, GraphicsUnit.Pixel);
-                measured = g.MeasureString(value, font);
-                if (measured.Width <= maxWidth || size <= 10f) break;
-                font.Dispose();
-                size -= 1f;
+                fmt.Alignment = StringAlignment.Near;
+                fmt.LineAlignment = StringAlignment.Center;
+                fmt.FormatFlags |= StringFormatFlags.NoWrap;
+                string s = label ?? "";
+                var r = new RectangleF(LabelStartX, centerY - 50f, 2000f, 100f);
+                var rs = new RectangleF(r.X + 2.2f, r.Y + 2.2f, r.Width, r.Height);
+                g.DrawString(s, font, sb, rs, fmt);
+                g.DrawString(s, font, lb, r, fmt);
             }
-            try
+        }
+
+        private static void DrawProtectedAmount(Graphics g, string label, string amount, Font labelFont, float centerY)
+        {
+            string s = amount ?? "";
+            float labelW = g.MeasureString(label ?? "", labelFont, new SizeF(10000f, 1000f), StringFormat.GenericTypographic).Width;
+            using (var fa = new Font("Segoe UI", AmountFontSize, FontStyle.Bold, GraphicsUnit.Pixel))
             {
-                g.DrawString(value, font, brush, TabletRight - measured.Width, centerY - measured.Height / 2f);
+                SizeF aw = g.MeasureString(s, fa, new SizeF(10000f, 1000f), StringFormat.GenericTypographic);
+                float availW = AmountRightX - (LabelStartX + labelW + MinLabelAmountGap);
+                float size = AmountFontSize;
+                if (aw.Width > availW && aw.Width > 0.01f && availW > 8f)
+                    size = Math.Max(8f, AmountFontSize * (availW / aw.Width));
+                using (var fitFont = new Font("Segoe UI", size, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var fmt = (StringFormat)StringFormat.GenericTypographic.Clone())
+                using (var ab = new SolidBrush(AmountColor))
+                using (var sb = new SolidBrush(AmountShadowColor))
+                {
+                    fmt.Alignment = StringAlignment.Far;
+                    fmt.LineAlignment = StringAlignment.Center;
+                    fmt.FormatFlags |= StringFormatFlags.NoWrap;
+                    var r = new RectangleF(AmountRightX - 2000f, centerY - 50f, 2000f, 100f);
+                    var rs = new RectangleF(r.X + 2.5f, r.Y + 2.5f, r.Width, r.Height);
+                    g.DrawString(s, fitFont, sb, rs, fmt);
+                    g.DrawString(s, fitFont, ab, r, fmt);
+                }
             }
-            finally { font.Dispose(); }
         }
 
         private Bitmap GetRaw(string relPath)
@@ -214,7 +255,6 @@ namespace AiQuotaPet.Agents.DeepSeek.View
             ReleaseHeavyResources();
             foreach (var kv in _rawCache) kv.Value.Dispose();
             _rawCache.Clear();
-            try { _labelFont.Dispose(); } catch { }
         }
     }
 }
