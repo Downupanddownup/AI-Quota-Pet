@@ -797,7 +797,7 @@ namespace AiQuotaPet.Tests
             {
                 AgentId = DeepSeekProtocol.AgentId, SkinId = "default", Snapshot = snap, State = state, ShortAction = action,
                 ActionProgress = progress, Mirror = mirror, CanvasWidth = 1789, CanvasHeight = 1318,
-                BodyCenterX = 894.5f, BodyTopY = 0f, BodyBottomY = 1318f, UseBodyHeightScale = false,
+                BodyCenterX = 894.5f, BodyTopY = 0f, BodyBottomY = 1311f, UseBodyHeightScale = false,
                 IsTestMode = true, AttentionKeys = new List<string>()
             };
         }

@@ -60,6 +60,12 @@ namespace AiQuotaPet.Core
         public bool ExhaustedExplicit;
     }
 
+    internal sealed class HeldShortAction
+    {
+        public ShortActionKind Kind;
+        public string DeltaText = "";
+    }
+
     public sealed class PetCore : IDisposable
     {
         private readonly object _gate = new object();
@@ -82,6 +88,8 @@ namespace AiQuotaPet.Core
         private ShortActionKind _shortAction = ShortActionKind.None;
         private int? _sizePreviewPx;
         private ShortActionKind? _pendingAction;
+        private bool _shortActionHold;
+        private readonly List<HeldShortAction> _heldShortActions = new List<HeldShortAction>();
         private DateTime _shortStartedUtc;
         private int _shortDurationMs = 700;
         private string _shortDeltaText = "";
@@ -166,6 +174,85 @@ namespace AiQuotaPet.Core
                     return _shortAction != ShortActionKind.None;
                 }
             }
+        }
+
+        public bool IsShortActionHeld { get { lock (_gate) return _shortActionHold; } }
+
+        /// <summary>
+        /// Presentation takes ownership while a role cross-fade is running. Any action already
+        /// accepted for the new role is retained but its clock is reset; nothing plays until the
+        /// caller commits the handoff.
+        /// </summary>
+        public void HoldShortActionsForHandoff()
+        {
+            lock (_gate)
+            {
+                if (_disposed) return;
+                _shortActionHold = true;
+                if (_shortAction != ShortActionKind.None)
+                {
+                    AddHeldShortActionNoLock(_shortAction, _shortDeltaText);
+                    _shortAction = ShortActionKind.None;
+                    _shortDeltaText = "";
+                }
+                if (_pendingAction.HasValue)
+                {
+                    AddHeldShortActionNoLock(_pendingAction.Value, _pendingDeltaText);
+                    _pendingAction = null;
+                    _pendingDeltaText = "";
+                }
+            }
+        }
+
+        /// <summary>Starts the first queued intent from zero after the presentation handoff.</summary>
+        public void ReleaseShortActionsForHandoff()
+        {
+            lock (_gate)
+            {
+                if (!_shortActionHold) return;
+                _shortActionHold = false;
+                StartNextHeldShortActionNoLock();
+            }
+        }
+
+        /// <summary>Drops intents that belonged to an interrupted transition without playing them.</summary>
+        public void CancelShortActionsForHandoff()
+        {
+            lock (_gate)
+            {
+                _heldShortActions.Clear();
+                _shortActionHold = false;
+            }
+        }
+
+        private void AddHeldShortActionNoLock(ShortActionKind kind, string deltaText)
+        {
+            if (kind == ShortActionKind.None) return;
+            _heldShortActions.Add(new HeldShortAction { Kind = kind, DeltaText = deltaText ?? "" });
+        }
+
+        private void StartNextHeldShortActionNoLock()
+        {
+            if (_shortAction != ShortActionKind.None || _pendingAction.HasValue || _heldShortActions.Count == 0) return;
+            HeldShortAction first = _heldShortActions[0];
+            _heldShortActions.RemoveAt(0);
+            StartShortActionNoLock(first.Kind, first.DeltaText);
+            if (_heldShortActions.Count == 0) return;
+
+            // Preserve the existing two-slot semantics (one playing plus one coalesced pending):
+            // any additional intents become part of the pending delta text rather than disappearing.
+            string pendingText = _heldShortActions[0].DeltaText ?? "";
+            ShortActionKind pendingKind = _heldShortActions[0].Kind;
+            for (int i = 1; i < _heldShortActions.Count; i++)
+            {
+                string more = _heldShortActions[i].DeltaText ?? "";
+                if (string.IsNullOrEmpty(more)) continue;
+                pendingText = string.IsNullOrEmpty(pendingText) ? more : pendingText + " / " + more;
+            }
+            if (pendingText.Length > 48) pendingText = pendingText.Substring(0, 48);
+            _pendingAction = pendingKind;
+            _pendingDeltaText = pendingText;
+            _heldShortActions.Clear();
         }
 
         public bool ShouldShowWindow
@@ -355,6 +442,7 @@ namespace AiQuotaPet.Core
                 prev.RequestSeq++;
                 prev.RefreshAgainRequested = false;
                 prev.PendingAutoRefresh = false;
+                _heldShortActions.Clear();
                 var oldProvider = prev.Provider;
                 if (oldProvider != null) SuspendProviderAsync(oldProvider);
                 NotifyRuntimeDeactivatedNoLock(prev);
@@ -548,11 +636,16 @@ namespace AiQuotaPet.Core
                 _shortAction = ShortActionKind.None;
                 _pendingAction = null;
             }
+            if (slot.State == SustainedState.Offline) _heldShortActions.Clear();
 
             if (decision.HasConsumption && slot.State != SustainedState.Offline)
             {
                 string deltaText = FormatDeltas(decision.Deltas);
-                if (_shortAction != ShortActionKind.None)
+                if (_shortActionHold)
+                {
+                    AddHeldShortActionNoLock(ShortActionKind.Consume, deltaText);
+                }
+                else if (_shortAction != ShortActionKind.None)
                 {
                     _pendingAction = ShortActionKind.Consume;
                     _pendingDeltaText = string.IsNullOrEmpty(_pendingDeltaText) ? deltaText : (_pendingDeltaText + " / " + deltaText);
@@ -564,12 +657,18 @@ namespace AiQuotaPet.Core
 
         private void StartConsumeActionNoLock(string deltaText)
         {
-            _shortAction = ShortActionKind.Consume;
+            StartShortActionNoLock(ShortActionKind.Consume, deltaText);
+        }
+
+        private void StartShortActionNoLock(ShortActionKind kind, string deltaText)
+        {
+            _shortAction = kind;
             _shortStartedUtc = DateTime.UtcNow;
             _shortDeltaText = deltaText ?? "";
             RuntimeSlot s = _slots[_currentAgentId];
             EnsureViewNoLock(s);
-            _shortDurationMs = s.View is IActionTiming ? ((IActionTiming)s.View).GetActionDurationMs(ShortActionKind.Consume) : 850;
+            int fallback = kind == ShortActionKind.Enter ? 700 : 850;
+            _shortDurationMs = s.View is IActionTiming ? ((IActionTiming)s.View).GetActionDurationMs(kind) : fallback;
         }
 
         private static string FormatDeltas(List<MetricDelta> deltas)
@@ -629,17 +728,16 @@ namespace AiQuotaPet.Core
                 }
                 else
                 {
-                    if (_shortAction != ShortActionKind.None && (now - _shortStartedUtc).TotalMilliseconds >= _shortDurationMs)
+                    if (!_shortActionHold && _shortAction != ShortActionKind.None && (now - _shortStartedUtc).TotalMilliseconds >= _shortDurationMs)
                     {
                         if (_pendingAction.HasValue)
                         {
-                            _shortAction = _pendingAction.Value;
+                            ShortActionKind nextKind = _pendingAction.Value;
                             _pendingAction = null;
-                            _shortStartedUtc = now;
-                            _shortDeltaText = _pendingDeltaText;
+                            string nextText = _pendingDeltaText;
                             _pendingDeltaText = "";
-                            RuntimeSlot s = _slots[_currentAgentId];
-                            _shortDurationMs = s.View is IActionTiming ? ((IActionTiming)s.View).GetActionDurationMs(_shortAction) : 850;
+                            StartShortActionNoLock(nextKind, nextText);
+                            _shortStartedUtc = now;
                         }
                         else
                         {
@@ -746,6 +844,7 @@ namespace AiQuotaPet.Core
                     if (slot.View != null) { viewToDispose = slot.View; slot.View = null; }
                     _shortAction = ShortActionKind.None;
                     _pendingAction = null;
+                    _heldShortActions.Clear();
 
                     if (_currentAgentId == agentId)
                     {
@@ -1647,6 +1746,7 @@ namespace AiQuotaPet.Core
                         {
                             _shortAction = ShortActionKind.None;
                             _pendingAction = null;
+                            _heldShortActions.Clear();
                             _shortDeltaText = "";
                             _pendingDeltaText = "";
                         }
@@ -1706,7 +1806,7 @@ namespace AiQuotaPet.Core
                         slot.RuntimeDisabledReason = "";
                         slot.RuntimeDisabledMessage = "";
                         if (updatePreference) _settings.Skins[agentId] = chosen.SkinId;
-                        if (_currentAgentId == agentId) { _shortAction = ShortActionKind.None; _pendingAction = null; }
+                        if (_currentAgentId == agentId) { _shortAction = ShortActionKind.None; _pendingAction = null; _heldShortActions.Clear(); }
                         ok = true;
                     }
                 }

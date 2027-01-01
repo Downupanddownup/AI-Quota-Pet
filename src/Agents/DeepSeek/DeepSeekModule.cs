@@ -10,6 +10,11 @@ namespace AiQuotaPet.Agents.DeepSeek
 {
     public sealed class DeepSeekModule : IAgentModule, ISkinModule, IAgentUiTextProvider, IQuotaPreviewProvider
     {
+        // The delivered 1789x1318 sprites all have seven fully transparent rows below the
+        // last visible pixel (alpha bbox bottom is y=1311). Docking must anchor that visible
+        // edge, otherwise the transparent padding adds an extra gap above the taskbar.
+        private const float DefaultVisibleBodyBottomY = 1311f;
+
         private readonly double _lowBalanceCny;
         private readonly decimal _lowBalanceDec;
         private readonly string _dataDir;
@@ -69,7 +74,7 @@ namespace AiQuotaPet.Agents.DeepSeek
             float pivot = layout.PivotX > 0 ? layout.PivotX : layout.CanvasWidth / 2f;
             skin.BodyCenterX = manifest != null && manifest.BodyCenterX.HasValue ? manifest.BodyCenterX.Value : pivot;
             skin.BodyTopY = manifest != null && manifest.BodyTopY.HasValue ? manifest.BodyTopY.Value : 0f;
-            skin.BodyBottomY = manifest != null && manifest.BodyBottomY.HasValue ? manifest.BodyBottomY.Value : (float)layout.CanvasHeight;
+            skin.BodyBottomY = manifest != null && manifest.BodyBottomY.HasValue ? manifest.BodyBottomY.Value : DefaultVisibleBodyBottomY;
             skin.UseBodyHeightScale = manifest != null && manifest.BodyTopY.HasValue && manifest.BodyBottomY.HasValue;
             ActionSpec spec;
             skin.ActionMarginX = layout.Actions != null && layout.Actions.TryGetValue("consume", out spec) && spec != null ? Math.Abs(spec.OffsetX) : 0f;

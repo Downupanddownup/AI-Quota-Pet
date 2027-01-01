@@ -97,13 +97,29 @@ namespace AiQuotaPet.Windows
 
         public int RenderCount { get; private set; }
 
+        /// <summary>The live HWND rectangle. WinForms caches Bounds/Width/Height and does not update them
+        /// after UpdateLayeredWindow, so geometry-sensitive code must use this value.</summary>
+        public Rectangle ActualScreenBounds
+        {
+            get
+            {
+                if (IsDisposed || !IsHandleCreated) return Bounds;
+                Win32Native.RECT rc;
+                if (Win32Native.GetWindowRect(Handle, out rc))
+                    return Rectangle.FromLTRB(rc.left, rc.top, rc.right, rc.bottom);
+                return Bounds;
+            }
+        }
+
         public void RenderFrame(Action<IDrawSurface> drawAction)
         {
             if (IsDisposed || !IsHandleCreated || Width <= 0 || Height <= 0) return;
-            EnsureBuffers(Width, Height);
+            Rectangle actual = ActualScreenBounds;
+            if (actual.Width <= 0 || actual.Height <= 0) return;
+            EnsureBuffers(actual.Width, actual.Height);
             _surface.Clear();
             drawAction(_surface);
-            _layerRenderer.Push(_bitmap, Handle);
+            _layerRenderer.PushAt(_bitmap, Handle, actual);
             RebuildAlphaMap();
             RenderCount++;
         }
@@ -198,6 +214,11 @@ namespace AiQuotaPet.Windows
             EnsureBuffers(targetScreenRect.Width, targetScreenRect.Height);
             _surface.Clear();
             drawAction(_surface);
+            // SetBounds must run while the HWND still has a different rectangle: WinForms updates
+            // its managed bounds from the resulting WM_WINDOWPOSCHANGED. Calling it after
+            // UpdateLayeredWindow is a no-op because the native rect is already the target.
+            if (Bounds != targetScreenRect)
+                SetBounds(targetScreenRect.X, targetScreenRect.Y, targetScreenRect.Width, targetScreenRect.Height, BoundsSpecified.All);
             _layerRenderer.PushAt(_bitmap, Handle, targetScreenRect);
             RebuildAlphaMap();
         }

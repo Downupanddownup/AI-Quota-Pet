@@ -128,7 +128,8 @@ namespace AiQuotaPet.App
                     }
                     catch (Exception ex) { _log.Write("topmost check failed: " + ex.GetType().Name); }
                 }
-                if (!_transitionActive && _core.HasActiveAnimation) RenderWindow();
+                bool stableOwner = _core.IsPreviewActive || string.Equals(_core.CurrentAgentId, _displayedAgentId, StringComparison.Ordinal);
+                if (!_transitionActive && stableOwner && _core.HasActiveAnimation) RenderWindow();
             };
             _uiTimer.Start();
             _log.Write("Pet started. Current=" + (_core.CurrentAgentId ?? "none"));
@@ -143,21 +144,24 @@ namespace AiQuotaPet.App
 
         public void InterruptRoleTransitionForLayoutChange()
         {
-            if (_transitionActive) CancelTransitionToLatestLayout();
+            if (_transitionActive) HandOffInterruptedTransition();
         }
 
         private void StartOrRetargetTransition(string targetAgent)
         {
             var sw = Stopwatch.StartNew();
             Bitmap nextOld = _window.CopyLastRenderedBitmap();
-            Rectangle nextOldRect = _window.Bounds;
+            Rectangle nextOldRect = _window.ActualScreenBounds;
             if (nextOld == null)
             {
-                if (_transitionActive) CancelTransitionToLatestLayout();
+                if (_transitionActive) HandOffInterruptedTransition();
                 else { ReapplyDesktopLayout(); RenderWindow(); }
                 return;
             }
 
+            // Close the playback gate before the first fade frame. Intents accepted while the
+            // cross-fade runs are retained and timed from zero only after CommitRoleTransition.
+            _core.HoldShortActionsForHandoff();
             if (_transitionActive) CleanupTransitionBitmapsOnly();
             _transOldBitmap = nextOld;
             _transOldScreenRect = nextOldRect;
@@ -191,13 +195,13 @@ namespace AiQuotaPet.App
             if (!_transitionActive) return;
             if (_exiting || _core.IsPreviewActive || !_core.ShouldShowWindow || !_window.Visible || _window.IsDragging || _window.IsSnapping)
             {
-                CancelTransitionToLatestLayout();
+                AbortTransitionWithoutPlayback();
                 return;
             }
             Rectangle targetRect = _core.GetWindowLayout(_core.DockMode, WorkAreaForMode(_core.DockMode));
             if (targetRect != _transTargetRect)
             {
-                CancelTransitionToLatestLayout();
+                HandOffInterruptedTransition();
                 return;
             }
 
@@ -236,11 +240,7 @@ namespace AiQuotaPet.App
             if (finished)
             {
                 _transFinalDurationMs = _transitionClock.Elapsed.TotalMilliseconds;
-                _transLastCompletedNaturally = true;
-                _transitionActive = false;
-                _window.RenderFrameAt(targetRect, _core.DockMode, delegate(IDrawSurface ds) { _core.DrawCurrent(ds); });
-                DisposeTransitionResources();
-                _displayedAgentId = _transitionTargetAgentId ?? _core.CurrentAgentId;
+                CommitRoleTransition(targetRect, true);
             }
         }
 
@@ -256,12 +256,43 @@ namespace AiQuotaPet.App
             }
         }
 
-        private void CancelTransitionToLatestLayout()
+        /// <summary>Commit the final role + rectangle, then release queued short actions from 0ms.</summary>
+        private void CommitRoleTransition(Rectangle targetRect, bool natural)
+        {
+            if (!_transitionActive) return;
+            _transitionActive = false;
+            _transLastCompletedNaturally = natural;
+            _window.RenderFrameAt(targetRect, _core.DockMode, delegate(IDrawSurface ds) { _core.DrawCurrent(ds); });
+            DisposeTransitionResources();
+            _displayedAgentId = _transitionTargetAgentId ?? _core.CurrentAgentId;
+            _core.ReleaseShortActionsForHandoff();
+            if (_core.HasActiveAnimation && !_exiting && !_core.IsPreviewActive && _core.ShouldShowWindow && _window.Visible &&
+                !_window.IsDragging && !_window.IsSnapping)
+                RenderWindow();
+        }
+
+        /// <summary>A layout conflict cuts the fade short, but still commits the newest role and geometry.</summary>
+        private void HandOffInterruptedTransition()
         {
             if (!_transitionActive) return;
             _transitionActive = false;
             DisposeTransitionResources();
-            ReapplyDesktopLayout();
+            if (!_window.IsDragging && !_window.IsSnapping) ReapplyDesktopLayout();
+            else RenderWindow();
+            _displayedAgentId = _core.IsPreviewActive ? null : _core.CurrentAgentId;
+            _core.ReleaseShortActionsForHandoff();
+            if (_core.HasActiveAnimation && !_exiting && !_core.IsPreviewActive && _core.ShouldShowWindow && _window.Visible)
+                RenderWindow();
+        }
+
+        /// <summary>Hide/preview/drag interruption cancels queued playback; it must not start later.</summary>
+        private void AbortTransitionWithoutPlayback()
+        {
+            if (!_transitionActive) return;
+            _transitionActive = false;
+            DisposeTransitionResources();
+            _core.CancelShortActionsForHandoff();
+            if (!_window.IsDragging && !_window.IsSnapping) ReapplyDesktopLayout();
             RenderWindow();
         }
 
@@ -317,7 +348,7 @@ namespace AiQuotaPet.App
             string targetRole = (_core.IsPreviewActive || !_core.ShouldShowWindow) ? null : _core.CurrentAgentId;
             if (targetRole == null || _core.IsPreviewActive || _window.IsDragging || _window.IsSnapping || !_window.Visible)
             {
-                if (_transitionActive) CancelTransitionToLatestLayout();
+                if (_transitionActive) AbortTransitionWithoutPlayback();
                 else { ReapplyDesktopLayoutIfNeeded(); RenderWindow(); }
                 return;
             }
@@ -348,7 +379,7 @@ namespace AiQuotaPet.App
 
         private Rectangle WorkAreaForMode(string dockMode)
         {
-            if (dockMode == "none") return Screen.FromRectangle(_window.Bounds).WorkingArea;
+            if (dockMode == "none") return Screen.FromRectangle(_window.ActualScreenBounds).WorkingArea;
             return Screen.PrimaryScreen.WorkingArea;
         }
 
@@ -356,7 +387,7 @@ namespace AiQuotaPet.App
         {
             if (_window.IsDragging || _window.IsSnapping) return;
             var target = _core.GetWindowLayout(_core.DockMode, WorkAreaForMode(_core.DockMode));
-            if (_window.Bounds != target) ApplyWindowBounds(target);
+            if (_window.ActualScreenBounds != target) ApplyWindowBounds(target);
         }
 
         private void ReapplyDesktopLayout()

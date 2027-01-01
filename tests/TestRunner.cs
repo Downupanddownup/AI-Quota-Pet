@@ -53,6 +53,7 @@ namespace AiQuotaPet.Tests
                 RunGroup("MultiSkin", delegate { MultiSkinTests.RunAll(Assert, tempRoot, assetsDir); });
                 RunGroup("SizeAndTransition", delegate { SizeAndTransitionTests.RunAll(Assert, tempRoot, assetsDir); });
                 RunGroup("DeepSeek", delegate { DeepSeekTests.RunAll(Assert, tempRoot, assetsDir); });
+                RunGroup("AnimationHandoff", delegate { AnimationHandoffTests.RunAll(Assert, tempRoot, assetsDir); });
                 }
             }
             catch (Exception ex)
@@ -80,6 +81,7 @@ namespace AiQuotaPet.Tests
             if (onlyGroup == "SizeAndTransition") RunGroup("SizeAndTransition", delegate { SizeAndTransitionTests.RunAll(Assert, tempRoot, assetsDir); });
             else if (onlyGroup == "MultiSkin") RunGroup("MultiSkin", delegate { MultiSkinTests.RunAll(Assert, tempRoot, assetsDir); });
             else if (onlyGroup == "DeepSeek") RunGroup("DeepSeek", delegate { DeepSeekTests.RunAll(Assert, tempRoot, assetsDir); });
+            else if (onlyGroup == "AnimationHandoff") RunGroup("AnimationHandoff", delegate { AnimationHandoffTests.RunAll(Assert, tempRoot, assetsDir); });
             else throw new ArgumentException("Unknown --only group: " + onlyGroup);
         }
 
