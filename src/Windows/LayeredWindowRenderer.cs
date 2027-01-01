@@ -14,10 +14,7 @@ namespace AiQuotaPet.Windows
         private IntPtr _dibBits;
         private int _dibW, _dibH;
 
-        public bool Push(Bitmap bitmap, IntPtr hwnd) { return PushInternal(bitmap, hwnd, null); }
-        public bool PushAt(Bitmap bitmap, IntPtr hwnd, System.Drawing.Rectangle dst) { return PushInternal(bitmap, hwnd, dst); }
-
-        private bool PushInternal(Bitmap bitmap, IntPtr hwnd, System.Drawing.Rectangle? dstOverride)
+        public bool PushAt(Bitmap bitmap, IntPtr hwnd, Rectangle bounds)
         {
             if (bitmap == null || hwnd == IntPtr.Zero) return false;
             int w = bitmap.Width, h = bitmap.Height;
@@ -61,14 +58,22 @@ namespace AiQuotaPet.Windows
             }
             finally { bitmap.UnlockBits(bd); }
 
-            var dstPt = new Win32Native.POINT(0, 0);
-            Win32Native.RECT rc;
-            Win32Native.GetWindowRect(hwnd, out rc);
-            if (dstOverride.HasValue) { dstPt.x = dstOverride.Value.X; dstPt.y = dstOverride.Value.Y; }
-            else { dstPt.x = rc.left; dstPt.y = rc.top; }
-            var size = new Win32Native.SIZE(w, h);
+            return Present(hwnd, bounds, 255);
+        }
+
+        // Keep the existing pixels in the DIB, but hide them before SetBounds can move them.
+        public bool ClearAt(IntPtr hwnd, Rectangle bounds)
+        {
+            if (_dibBits == IntPtr.Zero || bounds.Width != _dibW || bounds.Height != _dibH) return false;
+            return Present(hwnd, bounds, 0);
+        }
+
+        private bool Present(IntPtr hwnd, Rectangle bounds, byte opacity)
+        {
+            var dstPt = new Win32Native.POINT(bounds.X, bounds.Y);
+            var size = new Win32Native.SIZE(_dibW, _dibH);
             var srcPt = new Win32Native.POINT(0, 0);
-            var bf = new Win32Native.BLENDFUNCTION { BlendOp = Win32Native.AC_SRC_OVER, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = Win32Native.AC_SRC_ALPHA };
+            var bf = new Win32Native.BLENDFUNCTION { BlendOp = Win32Native.AC_SRC_OVER, BlendFlags = 0, SourceConstantAlpha = opacity, AlphaFormat = Win32Native.AC_SRC_ALPHA };
 
             bool ok = Win32Native.UpdateLayeredWindow(hwnd, _screenDc, ref dstPt, ref size, _memDc, ref srcPt, 0, ref bf, Win32Native.ULW_ALPHA);
             return ok;

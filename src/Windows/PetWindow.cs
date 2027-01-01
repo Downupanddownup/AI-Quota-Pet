@@ -209,18 +209,34 @@ namespace AiQuotaPet.Windows
 
         public void RenderFrameAt(System.Drawing.Rectangle targetScreenRect, string dockMode, Action<IDrawSurface> drawAction)
         {
-            if (IsDisposed || !IsHandleCreated || targetScreenRect.Width <= 0 || targetScreenRect.Height <= 0) return;
+            TryRenderFrameAt(targetScreenRect, dockMode, drawAction, null);
+        }
+
+        // Draw the complete replacement off screen first. Keep the transparent interval
+        // independent of image loading, provider latency and the application's visibility.
+        internal bool TryRenderFrameAt(Rectangle targetScreenRect, string dockMode,
+            Action<IDrawSurface> drawAction, Func<bool> stillCurrent)
+        {
+            if (IsDisposed || !IsHandleCreated || targetScreenRect.Width <= 0 || targetScreenRect.Height <= 0) return false;
             _dockMode = dockMode;
             EnsureBuffers(targetScreenRect.Width, targetScreenRect.Height);
             _surface.Clear();
             drawAction(_surface);
+            if (stillCurrent != null)
+            {
+                if (!stillCurrent()) return false;
+                if (!_layerRenderer.ClearAt(Handle, ActualScreenBounds))
+                    throw new InvalidOperationException("Failed to clear the previous role");
+            }
             // SetBounds must run while the HWND still has a different rectangle: WinForms updates
             // its managed bounds from the resulting WM_WINDOWPOSCHANGED. Calling it after
             // UpdateLayeredWindow is a no-op because the native rect is already the target.
             if (Bounds != targetScreenRect)
                 SetBounds(targetScreenRect.X, targetScreenRect.Y, targetScreenRect.Width, targetScreenRect.Height, BoundsSpecified.All);
-            _layerRenderer.PushAt(_bitmap, Handle, targetScreenRect);
+            if (!_layerRenderer.PushAt(_bitmap, Handle, targetScreenRect))
+                throw new InvalidOperationException("Failed to present the target role");
             RebuildAlphaMap();
+            return true;
         }
 
         public bool IsSnapping { get { return _snapActive; } }

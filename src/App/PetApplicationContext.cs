@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Diagnostics;
-using System.Drawing.Imaging;
 using System.Windows.Forms;
 using AiQuotaPet.Contracts;
 using AiQuotaPet.Core;
@@ -31,15 +30,11 @@ namespace AiQuotaPet.App
         private bool _transitionActive;
         private string _transitionTargetAgentId;
         private readonly Stopwatch _transitionClock = new Stopwatch();
-        private Bitmap _transOldBitmap;
-        private Rectangle _transOldScreenRect;
-        private Rectangle _transTargetRect;
-        private Bitmap _transTargetBitmap;
-        private DrawSurface _transTargetSurface;
-        private Timer _transitionTimer;
+        private long _transitionActivation;
+        private bool _refreshAfterHandoff;
+        private readonly Timer _transitionTimer;
         private int _transFrameCount;
         private double _transPrepMs;
-        private DateTime _transStartedUtc;
         private double _transFinalDurationMs;
         private bool _transLastCompletedNaturally;
         private string _lastHoverText = "";
@@ -90,6 +85,9 @@ namespace AiQuotaPet.App
             _tray.DoubleClick += (s, e) => _core.RefreshCurrentNow();
             _hoverTip = new ToolTip { AutoPopDelay = 15000, InitialDelay = 500, ReshowDelay = 200, ShowAlways = true, IsBalloon = false };
 
+            _transitionTimer = new Timer { Interval = 40 };
+            _transitionTimer.Tick += (s, e) => { if (_transitionActive) FinishRoleTransition(); };
+
             _monitor = new ForegroundMonitor(90);
             _monitor.ForegroundSettled += OnForegroundSettled;
             if (startForegroundMonitor)
@@ -104,9 +102,6 @@ namespace AiQuotaPet.App
             {
                 _core.StartupSelect(null);
             }
-
-            _transitionTimer = new Timer { Interval = 16 };
-            _transitionTimer.Tick += (s, e) => { if (_transitionActive) RenderTransitionFrame(); };
 
             ReapplyDesktopLayout();
             if (_core.ShouldShowWindow) _window.Show();
@@ -147,167 +142,103 @@ namespace AiQuotaPet.App
             if (_transitionActive) HandOffInterruptedTransition();
         }
 
+        // The timer separates the static first frame from queued feedback. It never
+        // paints intermediate frames or interpolates between the two window sizes.
         private void StartOrRetargetTransition(string targetAgent)
         {
-            var sw = Stopwatch.StartNew();
-            Bitmap nextOld = _window.CopyLastRenderedBitmap();
-            Rectangle nextOldRect = _window.ActualScreenBounds;
-            if (nextOld == null)
-            {
-                if (_transitionActive) HandOffInterruptedTransition();
-                else { ReapplyDesktopLayout(); RenderWindow(); }
-                return;
-            }
-
-            // Close the playback gate before the first fade frame. Intents accepted while the
-            // cross-fade runs are retained and timed from zero only after CommitRoleTransition.
-            _core.HoldShortActionsForHandoff();
-            if (_transitionActive) CleanupTransitionBitmapsOnly();
-            _transOldBitmap = nextOld;
-            _transOldScreenRect = nextOldRect;
-            _transitionTargetAgentId = targetAgent;
-            _transTargetRect = _core.GetWindowLayout(_core.DockMode, WorkAreaForMode(_core.DockMode));
-            EnsureTransTargetBuffers(_transTargetRect.Width, _transTargetRect.Height);
-
-            _transitionClock.Restart();
-            _transFrameCount = 0;
+            _transitionTimer.Stop();
             _transitionActive = true;
-            _transStartedUtc = DateTime.UtcNow;
-            _transFinalDurationMs = 0;
+            _transitionTargetAgentId = targetAgent;
+            _transitionActivation = _core.ActivationSequence;
+            _refreshAfterHandoff = false;
+            _transFrameCount = 0;
             _transLastCompletedNaturally = false;
-            _transitionTimer.Start();
-            sw.Stop();
-            _transPrepMs = sw.Elapsed.TotalMilliseconds;
-            RenderTransitionFrame();
-        }
-
-        private void EnsureTransTargetBuffers(int w, int h)
-        {
-            if (_transTargetBitmap != null && _transTargetBitmap.Width == w && _transTargetBitmap.Height == h) return;
-            if (_transTargetSurface != null) { _transTargetSurface.Dispose(); _transTargetSurface = null; }
-            if (_transTargetBitmap != null) { _transTargetBitmap.Dispose(); _transTargetBitmap = null; }
-            _transTargetBitmap = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-            _transTargetSurface = new DrawSurface(_transTargetBitmap);
-        }
-
-        private void RenderTransitionFrame()
-        {
-            if (!_transitionActive) return;
-            if (_exiting || _core.IsPreviewActive || !_core.ShouldShowWindow || !_window.Visible || _window.IsDragging || _window.IsSnapping)
+            _transitionClock.Restart();
+            _core.HoldShortActionsForHandoff();
+            try
             {
+                string dock = _core.DockMode;
+                Rectangle target = _core.GetWindowLayout(dock, WorkAreaForMode(dock));
+                bool shown = _window.TryRenderFrameAt(target, dock, _core.DrawCurrent, delegate
+                {
+                    return IsHandoffCurrent() && _core.DockMode == dock &&
+                        target == _core.GetWindowLayout(dock, WorkAreaForMode(dock));
+                });
+                if (!shown)
+                {
+                    // A foreground change can arrive on a worker while drawing.
+                    // Re-evaluate on the UI thread, preserving the newest queued intent.
+                    _transitionActive = false;
+                    _window.BeginInvoke(new Action(RetryRoleTransition));
+                    return;
+                }
+                _displayedAgentId = targetAgent;
+                _transFrameCount = 1;
+                _transPrepMs = _transitionClock.Elapsed.TotalMilliseconds;
+                _transitionTimer.Start();
+                UpdateHoverTooltip();
+            }
+            catch (Exception ex)
+            {
+                _log.Write("role presentation failed: " + ex.GetType().Name);
                 AbortTransitionWithoutPlayback();
-                return;
-            }
-            Rectangle targetRect = _core.GetWindowLayout(_core.DockMode, WorkAreaForMode(_core.DockMode));
-            if (targetRect != _transTargetRect)
-            {
-                HandOffInterruptedTransition();
-                return;
-            }
-
-            double elapsed = _transitionClock.Elapsed.TotalMilliseconds;
-            float oldA, newA;
-            bool finished;
-            RoleCrossFade.Evaluate(elapsed, out oldA, out newA, out finished);
-
-            Rectangle union = RoleCrossFade.ComputeUnion(_transOldScreenRect, targetRect);
-
-            if (newA > 0.001f)
-            {
-                _transTargetSurface.Clear();
-                _core.DrawCurrent(_transTargetSurface);
-            }
-
-            Rectangle destOld = RoleCrossFade.LocalDestination(_transOldScreenRect, union);
-            Rectangle destNew = RoleCrossFade.LocalDestination(targetRect, union);
-            float aOld = oldA, aNew = newA;
-            Bitmap oldBmp = _transOldBitmap, newBmp = _transTargetBitmap;
-
-            Action<IDrawSurface> drawComposite = delegate(IDrawSurface ds)
-            {
-                var g = ds.Graphics;
-                var prevMode = g.CompositingMode;
-                g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
-                if (aOld > 0.001f && oldBmp != null)
-                    DrawWithAlpha(g, oldBmp, destOld, aOld);
-                if (aNew > 0.001f && newBmp != null)
-                    DrawWithAlpha(g, newBmp, destNew, aNew);
-                g.CompositingMode = prevMode;
-            };
-            _window.RenderFrameAt(union, _core.DockMode, drawComposite);
-            _transFrameCount++;
-
-            if (finished)
-            {
-                _transFinalDurationMs = _transitionClock.Elapsed.TotalMilliseconds;
-                CommitRoleTransition(targetRect, true);
             }
         }
 
-        private static void DrawWithAlpha(Graphics g, Bitmap bmp, Rectangle dest, float alpha)
+        private bool IsHandoffCurrent()
         {
-            if (alpha <= 0) return;
-            using (var ia = new ImageAttributes())
-            {
-                var cm = new ColorMatrix();
-                cm.Matrix33 = alpha;
-                ia.SetColorMatrix(cm, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
-                g.DrawImage(bmp, dest, 0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel, ia);
-            }
+            return !_exiting && !_core.IsPreviewActive && _core.ShouldShowWindow &&
+                _window.Visible && !_window.IsDragging && !_window.IsSnapping &&
+                _core.CurrentAgentId == _transitionTargetAgentId && _core.ActivationSequence == _transitionActivation;
         }
 
-        /// <summary>Commit the final role + rectangle, then release queued short actions from 0ms.</summary>
-        private void CommitRoleTransition(Rectangle targetRect, bool natural)
+        private void RetryRoleTransition()
         {
-            if (!_transitionActive) return;
-            _transitionActive = false;
-            _transLastCompletedNaturally = natural;
-            _window.RenderFrameAt(targetRect, _core.DockMode, delegate(IDrawSurface ds) { _core.DrawCurrent(ds); });
-            DisposeTransitionResources();
-            _displayedAgentId = _transitionTargetAgentId ?? _core.CurrentAgentId;
+            if (_exiting || _transitionActive) return;
+            if (_displayedAgentId == _core.CurrentAgentId || _core.IsPreviewActive || !_core.ShouldShowWindow ||
+                !_window.Visible || _window.IsDragging || _window.IsSnapping)
+                _core.CancelShortActionsForHandoff();
+            OnStateChangedUi();
+        }
+
+        private void FinishRoleTransition()
+        {
+            if (!IsHandoffCurrent())
+            {
+                OnStateChangedUi();
+                return;
+            }
+            _transLastCompletedNaturally = true;
+            StopRoleTransition();
             _core.ReleaseShortActionsForHandoff();
-            if (_core.HasActiveAnimation && !_exiting && !_core.IsPreviewActive && _core.ShouldShowWindow && _window.Visible &&
-                !_window.IsDragging && !_window.IsSnapping)
-                RenderWindow();
+            if (_refreshAfterHandoff || _core.HasActiveAnimation)
+            {
+                if (!ReapplyDesktopLayoutIfNeeded()) RenderWindow();
+            }
         }
 
-        /// <summary>A layout conflict cuts the fade short, but still commits the newest role and geometry.</summary>
         private void HandOffInterruptedTransition()
         {
-            if (!_transitionActive) return;
-            _transitionActive = false;
-            DisposeTransitionResources();
+            StopRoleTransition();
+            _core.ReleaseShortActionsForHandoff();
             if (!_window.IsDragging && !_window.IsSnapping) ReapplyDesktopLayout();
             else RenderWindow();
-            _displayedAgentId = _core.IsPreviewActive ? null : _core.CurrentAgentId;
-            _core.ReleaseShortActionsForHandoff();
-            if (_core.HasActiveAnimation && !_exiting && !_core.IsPreviewActive && _core.ShouldShowWindow && _window.Visible)
-                RenderWindow();
         }
 
-        /// <summary>Hide/preview/drag interruption cancels queued playback; it must not start later.</summary>
         private void AbortTransitionWithoutPlayback()
         {
-            if (!_transitionActive) return;
-            _transitionActive = false;
-            DisposeTransitionResources();
+            StopRoleTransition();
             _core.CancelShortActionsForHandoff();
             if (!_window.IsDragging && !_window.IsSnapping) ReapplyDesktopLayout();
-            RenderWindow();
+            else RenderWindow();
         }
 
-        private void CleanupTransitionBitmapsOnly()
+        private void StopRoleTransition()
         {
-            if (_transTargetSurface != null) { try { _transTargetSurface.Dispose(); } catch { } _transTargetSurface = null; }
-            if (_transTargetBitmap != null) { try { _transTargetBitmap.Dispose(); } catch { } _transTargetBitmap = null; }
-            if (_transOldBitmap != null) { try { _transOldBitmap.Dispose(); } catch { } _transOldBitmap = null; }
-        }
-
-        private void DisposeTransitionResources()
-        {
-            if (_transitionTimer != null) { try { _transitionTimer.Stop(); } catch { } }
+            _transitionActive = false;
             _transitionClock.Stop();
-            CleanupTransitionBitmapsOnly();
+            _transFinalDurationMs = _transitionClock.Elapsed.TotalMilliseconds;
+            if (_transitionTimer != null) _transitionTimer.Stop();
         }
 
         private void OnForegroundSettled(WindowFacts facts)
@@ -344,18 +275,20 @@ namespace AiQuotaPet.App
         private void OnStateChangedUi()
         {
             if (_exiting) return;
-                        SyncWindowVisibility();
+            SyncWindowVisibility();
             string targetRole = (_core.IsPreviewActive || !_core.ShouldShowWindow) ? null : _core.CurrentAgentId;
             if (targetRole == null || _core.IsPreviewActive || _window.IsDragging || _window.IsSnapping || !_window.Visible)
             {
                 if (_transitionActive) AbortTransitionWithoutPlayback();
-                else { ReapplyDesktopLayoutIfNeeded(); RenderWindow(); }
+                else if (!ReapplyDesktopLayoutIfNeeded()) RenderWindow();
                 return;
             }
 
             if (_transitionActive)
             {
-                if (targetRole != _transitionTargetAgentId) StartOrRetargetTransition(targetRole);
+                if (targetRole != _transitionTargetAgentId || _core.ActivationSequence != _transitionActivation)
+                    StartOrRetargetTransition(targetRole);
+                else _refreshAfterHandoff = true;
                 return;
             }
 
@@ -365,8 +298,7 @@ namespace AiQuotaPet.App
                 return;
             }
 
-            ReapplyDesktopLayoutIfNeeded();
-            RenderWindow();
+            if (!ReapplyDesktopLayoutIfNeeded()) RenderWindow();
         }
 
         private void SyncWindowVisibility()
@@ -383,11 +315,13 @@ namespace AiQuotaPet.App
             return Screen.PrimaryScreen.WorkingArea;
         }
 
-        private void ReapplyDesktopLayoutIfNeeded()
+        private bool ReapplyDesktopLayoutIfNeeded()
         {
-            if (_window.IsDragging || _window.IsSnapping) return;
+            if (_window.IsDragging || _window.IsSnapping) return false;
             var target = _core.GetWindowLayout(_core.DockMode, WorkAreaForMode(_core.DockMode));
-            if (_window.ActualScreenBounds != target) ApplyWindowBounds(target);
+            if (_window.ActualScreenBounds == target) return false;
+            ApplyWindowBounds(target);
+            return true;
         }
 
         private void ReapplyDesktopLayout()
@@ -644,8 +578,9 @@ namespace AiQuotaPet.App
         {
             if (_exiting) return;
             _exiting = true;
-            DisposeTransitionResources();
-            try { _uiTimer.Stop(); } catch { }
+            StopRoleTransition();
+            _transitionTimer.Dispose();
+            _uiTimer.Dispose();
             try { _hoverTip.RemoveAll(); _hoverTip.Dispose(); } catch { }
             _tray.Visible = false;
             _tray.Dispose();
@@ -660,7 +595,7 @@ namespace AiQuotaPet.App
         {
             if (disposing)
             {
-                try { DisposeTransitionResources(); } catch { }
+                try { StopRoleTransition(); _transitionTimer.Dispose(); _uiTimer.Dispose(); } catch { }
                 try { _hoverTip.RemoveAll(); _hoverTip.Dispose(); } catch { }
                 try { _tray.Visible = false; _tray.Dispose(); } catch { }
                 try { _monitor.Dispose(); } catch { }

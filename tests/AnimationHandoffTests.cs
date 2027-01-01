@@ -27,7 +27,7 @@ namespace AiQuotaPet.Tests
     /// <summary>
     /// Regression coverage for the presentation handoff:
     /// one authoritative window rectangle, and no short action may run before the
-    /// role cross-fade commits. Uses the real PetWindow/PetApplicationContext plus
+    /// static first frame is committed. Uses the real PetWindow/PetApplicationContext plus
     /// deterministic stub providers around the real Kimi/Codex/DeepSeek views.
     /// </summary>
     internal static class AnimationHandoffTests
@@ -41,6 +41,7 @@ namespace AiQuotaPet.Tests
             TestCoreHandoffGate(c, root, assetsDir);
             TestRoleHandoffWithConsumption(c, root, assetsDir);
             TestRapidRetargetDropsOldHeldAction(c, root, assetsDir);
+            TestDelayedRefresh(c, root, assetsDir);
         }
 
         // ---------------- window geometry unit ----------------
@@ -252,40 +253,28 @@ namespace AiQuotaPet.Tests
                 int renderCountBefore = win.RenderCount;
                 core.SelectManual(targetRole, new IntPtr(0x3103));
 
-                bool intentAcceptedDuringFade = false;
-                bool actionStartedDuringFade = false;
-                bool normalRenderDuringFade = false;
-                bool overlapDuringFade = false;
-                Stopwatch fadeWatch = Stopwatch.StartNew();
-                while (fadeWatch.ElapsedMilliseconds < 1500)
+                // Let the provider finish without pumping UI timers. This tests the
+                // exact interval between presenting the static role and releasing feedback.
+                bool accepted = SpinWait.SpinUntil(delegate
                 {
-                    Application.DoEvents();
                     var f = core.GetFrameSnapshot();
-                    if (ctx.IsRoleTransitionActive)
-                    {
-                        if (f.Snapshot.GetMetric("long_used").Value.Value == 50)
-                        {
-                            intentAcceptedDuringFade = true;
-                            if (f.ShortAction != ShortActionKind.None || f.ActionProgress > 0.0001f || core.HasActiveAnimation)
-                                actionStartedDuringFade = true;
-                        }
-                        if (win.RenderCount != renderCountBefore) normalRenderDuringFade = true;
-                        if (win.ActualScreenBounds.Bottom > workArea.Bottom) overlapDuringFade = true;
-                    }
-                    if (ctx.IsRoleTransitionActive) { Thread.Sleep(5); continue; }
-                    if (intentAcceptedDuringFade || fadeWatch.ElapsedMilliseconds > 400) break;
-                    Thread.Sleep(5);
-                }
+                    return !f.IsUpdating && f.Snapshot.GetMetric("long_used").Value.Value == 50;
+                }, 2000);
+                var first = core.GetFrameSnapshot();
+                var firstRect = core.GetWindowLayout(core.DockMode, workArea);
+                c(accepted && ctx.IsRoleTransitionActive && core.IsShortActionHeld &&
+                    first.ShortAction == ShortActionKind.None && !core.HasActiveAnimation,
+                    tag + ": consume accepted without advancing while the static role is visible");
+                c(win.RenderCount == renderCountBefore && ctx.LastTransitionFrameCount == 1 &&
+                    win.ActualScreenBounds == firstRect && win.Bounds == firstRect && firstRect.Bottom <= workArea.Bottom,
+                    tag + ": one static frame at final bounds without a union frame or normal render");
 
                 bool settled = WaitUntil(h, delegate
                 {
                     return !ctx.IsRoleTransitionActive && ctx.DisplayedRoleForTransition == targetRole && !core.GetFrameSnapshot().IsUpdating;
                 }, 2000);
                 var atHandoff = core.GetFrameSnapshot();
-                c(settled && intentAcceptedDuringFade, tag + ": New-role intent is accepted while the cross-fade is still running");
-                c(!actionStartedDuringFade && !normalRenderDuringFade,
-                    tag + ": cross-fade owns playback; queued action does not advance and no normal render bypasses the handoff");
-                c(!overlapDuringFade, tag + ": every cross-fade frame stays above the taskbar");
+                c(settled && !core.IsShortActionHeld, tag + ": handoff releases playback");
                 c(atHandoff.ShortAction == ShortActionKind.Consume && atHandoff.ActionProgress < 0.25f && atHandoff.ActionDeltaText.IndexOf("+10") >= 0,
                     tag + ": queued consume starts at 0ms after handoff (progress=" + atHandoff.ActionProgress.ToString("0.000") + ")");
 
@@ -345,15 +334,15 @@ namespace AiQuotaPet.Tests
 
                 h.Kimi.Provider.SetUsage(50);
                 core.SelectManual("kimi", new IntPtr(0x3203));
-                bool kimiFade = WaitUntil(h, delegate
+                bool kimiHeld = SpinWait.SpinUntil(delegate
                 {
                     var f = core.GetFrameSnapshot();
                     return ctx.IsRoleTransitionActive && f.Snapshot.GetMetric("long_used").Value.Value == 50;
                 }, 1000);
-                if (!kimiFade)
+                if (!kimiHeld)
                 {
                     Pump(h, 400);
-                    c(false, "retarget: setup failed to queue Kimi consumption during its fade");
+                    c(false, "retarget: setup failed to queue Kimi consumption during its handoff");
                     return;
                 }
                 core.SelectManual("codex", new IntPtr(0x3204));
@@ -366,9 +355,40 @@ namespace AiQuotaPet.Tests
                 var finalFrame = core.GetFrameSnapshot();
                 var target = core.GetWindowLayout(core.DockMode, Screen.PrimaryScreen.WorkingArea);
                 c(codexStable && finalFrame.ShortAction == ShortActionKind.None && !core.IsShortActionHeld && win.ActualScreenBounds == target && win.Bounds == target,
-                    "retarget: switching again during fade drops old queued consumption, leaves no late animation, and keeps Codex rect/size");
+                    "retarget: switching again during handoff drops old queued consumption, leaves no late animation, and keeps Codex rect/size");
             }
             finally { CloseContext(h); }
+        }
+
+        private static void TestDelayedRefresh(Action<bool, string> c, string root, string assetsDir)
+        {
+            var h = CreateHarness(root, assetsDir, 454, "right", "delayed");
+            var pending = new TaskCompletionSource<QuotaSnapshot>();
+            try
+            {
+                h.Core.SelectManual("kimi", new IntPtr(1));
+                c(WaitUntil(h, delegate { return !h.Context.IsRoleTransitionActive && !h.Core.GetFrameSnapshot().IsUpdating; }, 2000),
+                    "delayed refresh: establish Kimi baseline");
+                h.Core.SelectManual("deepseek", new IntPtr(2));
+                Pump(h, 150);
+                h.Kimi.Provider.Pending = pending;
+                int before = h.Window.RenderCount;
+                h.Core.SelectManual("kimi", new IntPtr(3));
+                Rectangle first = h.Window.ActualScreenBounds;
+                Pump(h, 180);
+                var f = h.Core.GetFrameSnapshot();
+                c(!h.Context.IsRoleTransitionActive && h.Context.DisplayedRoleForTransition == "kimi" &&
+                    f.IsUpdating && f.ShortAction == ShortActionKind.None && f.Snapshot.GetMetric("long_used").Value == 40 &&
+                    h.Window.RenderCount == before && h.Window.ActualScreenBounds == first &&
+                    first == h.Core.GetWindowLayout("right", Screen.PrimaryScreen.WorkingArea),
+                    "delayed refresh: one stable Kimi frame with its own cached data before provider completion");
+                pending.SetResult(ClaimedProvider.MakeSnapshot("kimi", 50));
+                c(WaitUntil(h, delegate { return h.Core.GetFrameSnapshot().ShortAction == ShortActionKind.Consume; }, 2000)
+                    && h.Window.ActualScreenBounds == first, "delayed refresh: late consume starts at unchanged bounds");
+                Pump(h, 1100);
+                c(!h.Core.HasActiveAnimation && !h.Core.IsShortActionHeld, "delayed refresh: no replay");
+            }
+            finally { pending.TrySetCanceled(); CloseContext(h); }
         }
 
         // ---------------- helpers ----------------
@@ -378,6 +398,7 @@ namespace AiQuotaPet.Tests
             private readonly object _gate = new object();
             private readonly string _agentId;
             private QuotaSnapshot _snapshot;
+            public TaskCompletionSource<QuotaSnapshot> Pending;
             public ClaimedProvider(string agentId)
             {
                 _agentId = agentId;
@@ -389,13 +410,14 @@ namespace AiQuotaPet.Tests
             }
             public Task<QuotaSnapshot> ReadAsync(CancellationToken cancellation)
             {
+                if (Pending != null) return Pending.Task;
                 QuotaSnapshot copy;
                 lock (_gate) { copy = _snapshot.Clone(); copy.ObservedAtUtc = DateTime.UtcNow; }
                 return Task.FromResult(copy);
             }
             public Task SuspendAsync() { return Task.FromResult(0); }
             public void Dispose() { }
-            private static QuotaSnapshot MakeSnapshot(string agentId, double used)
+            public static QuotaSnapshot MakeSnapshot(string agentId, double used)
             {
                 return new QuotaSnapshot
                 {

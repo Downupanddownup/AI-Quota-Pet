@@ -155,6 +155,7 @@ namespace AiQuotaPet.Core
             if (settingsStore != null) settingsStore.Save(_settings);
         }
 
+        internal long ActivationSequence { get { lock (_gate) return _activationSeq; } }
         public string CurrentAgentId { get { lock (_gate) return _currentAgentId; } }
         public int SizePx { get { lock (_gate) return _settings.SizePx; } }
         public int? SizePreviewValue { get { lock (_gate) return _sizePreviewPx; } }
@@ -179,7 +180,7 @@ namespace AiQuotaPet.Core
         public bool IsShortActionHeld { get { lock (_gate) return _shortActionHold; } }
 
         /// <summary>
-        /// Presentation takes ownership while a role cross-fade is running. Any action already
+        /// Presentation takes ownership during a role switch. Any action already
         /// accepted for the new role is retained but its clock is reset; nothing plays until the
         /// caller commits the handoff.
         /// </summary>
@@ -392,8 +393,7 @@ namespace AiQuotaPet.Core
 
             if (target != null && changed)
             {
-                BeginRefreshCurrent();
-                RaiseStateChanged();
+                if (!BeginRefreshCurrent(false)) RaiseStateChanged();
             }
         }
 
@@ -425,8 +425,7 @@ namespace AiQuotaPet.Core
             }
             if (ok)
             {
-                BeginRefreshCurrent();
-                RaiseStateChanged();
+                if (!BeginRefreshCurrent(false)) RaiseStateChanged();
             }
             return ok;
         }
@@ -504,7 +503,9 @@ namespace AiQuotaPet.Core
             BeginRefreshCurrent(false);
         }
 
-        private void BeginRefreshCurrent(bool forceManual)
+        // A started refresh already notifies the UI. A skipped refresh still needs
+        // the caller's role-change notification (e.g. switching back mid-request).
+        private bool BeginRefreshCurrent(bool forceManual)
         {
             string agentId;
             RuntimeSlot slot;
@@ -515,11 +516,11 @@ namespace AiQuotaPet.Core
 
             lock (_gate)
             {
-                if (_disposed || string.IsNullOrEmpty(_currentAgentId)) return;
+                if (_disposed || string.IsNullOrEmpty(_currentAgentId)) return false;
                 agentId = _currentAgentId;
                 slot = _slots[agentId];
-                if (!IsSlotUsableNoLock(slot)) return;
-                if (!_windowVisible) return;
+                if (!IsSlotUsableNoLock(slot)) return false;
+                if (!_windowVisible) return false;
                 if (slot.IsUpdating)
                 {
                     if (forceManual) slot.RefreshAgainRequested = true;
@@ -529,7 +530,7 @@ namespace AiQuotaPet.Core
                             slot.ActiveCts != null && !slot.ActiveCts.IsCancellationRequested;
                         if (!activeStillCurrent) slot.PendingAutoRefresh = true;
                     }
-                    return;
+                    return false;
                 }
                 EnsureProviderNoLock(slot);
                 provider = slot.Provider;
@@ -541,8 +542,8 @@ namespace AiQuotaPet.Core
                 requestId = ++slot.RequestSeq;
                 slot.PeriodicRefreshSeconds = 30;
                 activation = _activationSeq;
-                RaiseStateChanged();
             }
+            RaiseStateChanged();
 
             Task.Factory.StartNew(async () =>
             {
@@ -593,6 +594,7 @@ namespace AiQuotaPet.Core
                 else if (runAutoAgain) BeginRefreshCurrent(false);
                 if (applyChanged) RaiseStateChanged();
             }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
+            return true;
         }
 
         private void ApplySnapshotNoLock(RuntimeSlot slot, QuotaSnapshot result)

@@ -322,6 +322,12 @@ namespace AiQuotaPet.Tests
 
                                 bool started = ctx.IsRoleTransitionActive;
                                 if (GetCore(ctx).GetFrameSnapshot().ShortAction == ShortActionKind.Enter) metrics.NoEnterAction = false;
+                                if (started)
+                                {
+                                    var targetBounds = GetCore(ctx).GetWindowLayout("right", Screen.PrimaryScreen.WorkingArea);
+                                    c(w.ActualScreenBounds == targetBounds && w.Bounds == targetBounds && ctx.LastTransitionFrameCount == 1,
+                                        "T1 " + target + " first frame already at final bounds");
+                                }
                                 int samples = 0;
                                 double tStartLoop = DateTime.UtcNow.Millisecond + DateTime.UtcNow.Second * 1000.0;
                                 while (ctx.IsRoleTransitionActive)
@@ -347,7 +353,7 @@ namespace AiQuotaPet.Tests
                                 }
                                 if (!started)
                                 {
-                                    // Auto-switch multi-StateChanged may run the full crossfade synchronously inside the action; accept if it completed naturally on target.
+                                    // Auto-switch multi-StateChanged may run the full handoff synchronously inside the action; accept if it completed naturally on target.
                                     if (!ctx.LastTransitionCompletedNaturally || ctx.DisplayedRoleForTransition != target) { metrics.AllNatural = false; continue; }
                                     metrics.Runs++;
                                     metrics.DurationMin = Math.Min(metrics.DurationMin, ctx.LastTransitionElapsedMs);
@@ -372,10 +378,10 @@ namespace AiQuotaPet.Tests
                         }
 
                         bool roleCorrect = GetCore(ctx).CurrentAgentId == "codex" && ctx.DisplayedRoleForTransition == "codex";
-                        c(metrics.Runs == 10 && metrics.AllNatural && metrics.NoEnterAction && roleCorrect && metrics.FrameMin >= 3,
+                        c(metrics.Runs == 10 && metrics.AllNatural && metrics.NoEnterAction && roleCorrect && metrics.FrameMin == 1 && metrics.FrameSum == metrics.Runs,
                             "T1 " + mode + " 624/720: 10 switches completed naturally with no Enter offset (size=" + sizePx + ", runs=" + metrics.Runs + ", minFrames=" + metrics.FrameMin + ")");
-                        c(metrics.MinAlphaNonZero > 5000 && metrics.DurationMin >= 180 && metrics.DurationMax < 450,
-                            "T1 " + mode + " size=" + sizePx + " no blank window and duration near 200ms target (durMin=" + metrics.DurationMin.ToString("0.0") + " durAvg=" + (metrics.DurationSum / Math.Max(1, metrics.Runs)).ToString("0.0") + " durMax=" + metrics.DurationMax.ToString("0.0") + " prepMax=" + metrics.PrepMax.ToString("0.0") + "ms)");
+                        c(metrics.MinAlphaNonZero > 5000 && metrics.DurationMax < 450,
+                            "T1 " + mode + " size=" + sizePx + " nonblank static first frame and bounded handoff time (durMin=" + metrics.DurationMin.ToString("0.0") + " durAvg=" + (metrics.DurationSum / Math.Max(1, metrics.Runs)).ToString("0.0") + " durMax=" + metrics.DurationMax.ToString("0.0") + " prepMax=" + metrics.PrepMax.ToString("0.0") + "ms)");
 
                         string reportLine = string.Format("size={0},mode={1},runs={2},durMin={3:0.0},durAvg={4:0.0},durMax={5:0.0},prepMax={6:0.0},minFrames={7},minNonAlphaPx={8}",
                             sizePx, mode, metrics.Runs, metrics.DurationMin, metrics.DurationSum / Math.Max(1, metrics.Runs), metrics.DurationMax, metrics.PrepMax, metrics.FrameMin, metrics.MinAlphaNonZero);
