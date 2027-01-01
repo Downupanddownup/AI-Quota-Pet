@@ -147,6 +147,10 @@ namespace AiQuotaPet.Tests
             c(cs[0].IsAvailable && !cs[0].UseBodyHeightScale && Math.Abs(cs[0].BodyCenterX - 858.5f) < 0.01f, "V1 default keeps legacy scaling and pivot-based center");
             c(cs[1].UseBodyHeightScale && Math.Abs(cs[1].BodyCenterX - 865f) < 0.01f && Math.Abs(cs[1].BodyTopY - 145f) < 0.01f && Math.Abs(cs[1].BodyBottomY - 1370f) < 0.01f, "V2 reads body center/top/bottom from skin.json");
             c(ks.Count == 1 && ks[0].IsAvailable && Math.Abs(ks[0].BodyCenterX - 677f) < 0.01f, "Kimi default skin descriptor uses Kimi body center in 1304 logical canvas");
+            c(new AiQuotaPet.Agents.Kimi.View.KimiCharacterView(new AssetSource(assetsDir)).GetVisibleBottomAnchorY() == 1024f
+              && new AiQuotaPet.Agents.Codex.View.CodexPlaceholderView(new AssetSource(assetsDir)).GetVisibleBottomAnchorY() == 1373f
+              && new AiQuotaPet.Agents.DeepSeek.View.DeepSeekCharacterView(new AssetSource(assetsDir)).GetVisibleBottomAnchorY() == 1311f,
+                "skin views report their own visible bottom anchor values");
 
             c(SkinCatalog.IsSafeSkinId("default") && SkinCatalog.IsSafeSkinId("v3-test") && !SkinCatalog.IsSafeSkinId("../x") && !SkinCatalog.IsSafeSkinId("a/b") && !SkinCatalog.IsSafeSkinId("C:1"), "skin id traversal and separators rejected");
 
@@ -545,7 +549,7 @@ namespace AiQuotaPet.Tests
                         c(centerStable && bottomStable, "center align keeps body center and bottom screen position within 1px across skins/roles at " + dock + " " + sz);
                         c(inside, "center align keeps window bounds inside working area at " + dock + " " + sz);
 
-                        // Edge mode matches legacy corner positions for each skin.
+                        // Edge mode keeps 8px side margin and anchors visible bottom at workArea.Bottom.
                         core.SetDockAlignMode("edge");
                         bool edgeAllMatch = true;
                         foreach (var pair in rolesAndSkins)
@@ -555,11 +559,29 @@ namespace AiQuotaPet.Tests
                             if (pair[0] == "codex") core.SelectSkin("codex", pair[1]);
                             var f = core.GetFrameSnapshot();
                             var r = core.GetWindowLayout(dock, wa);
-                            var exp = DockSnap.GetDockCornerPosition(dock, r.Width, r.Height, wa, 8, 4);
+                            var exp = DockSnap.GetDockCornerPosition(dock, r.Width, r.Height, wa, 8, 0);
                             if (exp.X != r.X || exp.Y != r.Y) edgeAllMatch = false;
                         }
-                        c(edgeAllMatch, "screen-edge align mode uses exact legacy 8px/4px window corner rule at " + dock + " " + sz);
+                        c(edgeAllMatch, "screen-edge align mode uses 8px side margin with visible bottom flush to taskbar at " + dock + " " + sz);
                         core.SetDockAlignMode("center");
+
+                        bool taskbarFlush = true;
+                        foreach (var pair in rolesAndSkins)
+                        {
+                            core.SelectManual(pair[0], IntPtr.Zero);
+                            PumpUntilNotUpdating(core, 2000);
+                            if (pair[0] == "codex") core.SelectSkin("codex", pair[1]);
+                            foreach (string align in new[] { "center", "edge" })
+                            {
+                                core.SetDockAlignMode(align);
+                                var f = core.GetFrameSnapshot();
+                                var r = core.GetWindowLayout(dock, wa);
+                                double visBottom = r.Y + f.BodyBottomY * (r.Height / (double)f.CanvasHeight);
+                                if (Math.Abs(visBottom - wa.Bottom) > 1.01) taskbarFlush = false;
+                            }
+                        }
+                        core.SetDockAlignMode("center");
+                        c(taskbarFlush, "visible body bottom sits on taskbar top in center and edge dock modes at " + dock + " " + sz);
                     }
                 }
 

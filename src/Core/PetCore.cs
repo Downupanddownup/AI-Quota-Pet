@@ -984,6 +984,7 @@ namespace AiQuotaPet.Core
                 if (s != null && s.ActiveSkin != null)
                 {
                     var sz = SkinGeometry.ComputeSize(s.ActiveSkin, _settings.SizePx, CurrentMirrorNoLock(s, _settings.DockMode));
+                    sz.BodyBottomY = ResolveVisibleBodyBottomY(s.ActiveSkin, s.View);
                     _settings.FreeBodyCenterX = (int)Math.Round(x + sz.CenterOffsetInWindowPx);
                     _settings.FreeBodyBottomY = (int)Math.Round(y + sz.BodyBottomOffsetInWindowPx);
                 }
@@ -1407,7 +1408,7 @@ namespace AiQuotaPet.Core
                 SkinId = s.ActiveSkinId ?? "default",
                 BodyCenterX = skin != null ? skin.BodyCenterX : cw / 2f,
                 BodyTopY = skin != null ? skin.BodyTopY : 0f,
-                BodyBottomY = skin != null ? skin.BodyBottomY : ch,
+                BodyBottomY = skin != null ? ResolveVisibleBodyBottomY(skin, s.View) : ch,
                 UseBodyHeightScale = skin != null && skin.UseBodyHeightScale,
                 ActionMarginX = skin != null ? skin.ActionMarginX : 0f,
                 Mirror = mirror,
@@ -1842,7 +1843,7 @@ namespace AiQuotaPet.Core
                 int prefSize = _sizePreviewPx ?? _settings.SizePx;
                 int maxAllowed = ComputeMaxAllowedSizeNoLock(workArea, dockMode, alignMode, prefSize);
                 int effectiveSize = prefSize > maxAllowed ? maxAllowed : prefSize;
-                return ComputeWindowRectNoLock(activeSkin, dockMode, alignMode, effectiveSize, workArea, mirror);
+                return ComputeWindowRectNoLock(s, activeSkin, dockMode, alignMode, effectiveSize, workArea, mirror);
             }
         }
 
@@ -1889,9 +1890,16 @@ namespace AiQuotaPet.Core
             maxRight = mr;
         }
 
-        private Rectangle ComputeWindowRectNoLock(SkinDescriptor activeSkin, string dockMode, string alignMode, int baseSizePx, Rectangle workArea, bool mirror)
+        private static float ResolveVisibleBodyBottomY(SkinDescriptor skin, ICharacterView view)
+        {
+            if (view is IBodyBottomAnchorPolicy) return ((IBodyBottomAnchorPolicy)view).GetVisibleBottomAnchorY();
+            return skin != null ? skin.BodyBottomY : 1373f;
+        }
+
+        private Rectangle ComputeWindowRectNoLock(RuntimeSlot slot, SkinDescriptor activeSkin, string dockMode, string alignMode, int baseSizePx, Rectangle workArea, bool mirror)
         {
             var cur = SkinGeometry.ComputeSize(activeSkin, baseSizePx, mirror);
+            cur.BodyBottomY = ResolveVisibleBodyBottomY(activeSkin, slot != null ? slot.View : null);
             double maxLeft, maxRight;
             ComputeCommonExtentsNoLock(activeSkin, baseSizePx, dockMode, out maxLeft, out maxRight);
 
@@ -1911,7 +1919,7 @@ namespace AiQuotaPet.Core
 
         private int ComputeMaxAllowedSizeNoLock(Rectangle workArea, string dockMode, string alignMode, int activePreferredBase)
         {
-            // Binary search the largest base size whose window(s) fit fully inside workArea.
+            // Binary search the largest base size whose windows fit horizontally inside workArea with visible bottom anchored at workArea.Bottom.
             int lo = 240, hi = 1400, best = 240;
             while (lo <= hi)
             {
@@ -1930,6 +1938,7 @@ namespace AiQuotaPet.Core
             SkinDescriptor activeSkin = GetActiveSkinOrFallbackNoLock(curSlot);
             bool mirror = curSlot != null ? CurrentMirrorNoLock(curSlot, dockMode) : false;
             var cur = SkinGeometry.ComputeSize(activeSkin, baseSizePx, mirror);
+            cur.BodyBottomY = ResolveVisibleBodyBottomY(activeSkin, curSlot != null ? curSlot.View : null);
 
             if (dockMode == "none")
             {
@@ -1940,8 +1949,8 @@ namespace AiQuotaPet.Core
             ComputeCommonExtentsNoLock(activeSkin, baseSizePx, dockMode, out maxLeft, out maxRight);
             if (alignMode == "edge")
             {
-                // In edge mode check current skin's own window fits with 8px side / 4px bottom margins.
-                return cur.WindowWidth <= workArea.Width - 16 && cur.WindowHeight <= workArea.Height - 4;
+                var edgeRect = SkinGeometry.WindowBoundsForSkin(cur, dockMode, alignMode, 0, 0, workArea, null, null);
+                return edgeRect.Left >= workArea.Left && edgeRect.Right <= workArea.Right && edgeRect.Top >= workArea.Top;
             }
 
             // Center mode: check every enabled, usable skin's window rect fits inside workArea under common anchor.
@@ -1955,14 +1964,14 @@ namespace AiQuotaPet.Core
                     bool m = SkinGeometry.ResolveMirrorForRenderer(sk.Renderer, dockMode, _settings.Flip);
                     var sz = SkinGeometry.ComputeSize(sk, baseSizePx, m);
                     var r = SkinGeometry.WindowBoundsForSkin(sz, dockMode, alignMode, maxLeft, maxRight, workArea, null, null);
-                    if (r.Left < workArea.Left || r.Right > workArea.Right || r.Top < workArea.Top || r.Bottom > workArea.Bottom) return false;
+                    if (r.Left < workArea.Left || r.Right > workArea.Right || r.Top < workArea.Top) return false;
                     checkedAny = true;
                 }
             }
             if (!checkedAny)
             {
                 var r = SkinGeometry.WindowBoundsForSkin(cur, dockMode, alignMode, maxLeft, maxRight, workArea, null, null);
-                if (r.Left < workArea.Left || r.Right > workArea.Right || r.Top < workArea.Top || r.Bottom > workArea.Bottom) return false;
+                if (r.Left < workArea.Left || r.Right > workArea.Right || r.Top < workArea.Top) return false;
             }
             return true;
         }

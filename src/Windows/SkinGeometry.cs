@@ -132,11 +132,12 @@ namespace AiQuotaPet.Windows
                 var p = ComputeFreeWindowPosition(current, workArea, expectedAnchorX, expectedAnchorY);
                 return new Rectangle(p.X, p.Y, current.WindowWidth, current.WindowHeight);
             }
-            Point pos;
+            Point pos = ComputeCenterDockPosition(current, maxLeftExtentPx, maxRightExtentPx, dockMode, workArea, 8, 0);
             if (alignMode == "edge")
-                pos = DockSnap.GetDockCornerPosition(dockMode, current.WindowWidth, current.WindowHeight, workArea, 8, 4);
-            else
-                pos = ComputeCenterDockPosition(current, maxLeftExtentPx, maxRightExtentPx, dockMode, workArea, 8, 4);
+            {
+                int edgeX = DockSnap.GetDockCornerPosition(dockMode, current.WindowWidth, current.WindowHeight, workArea, 8, 0).X;
+                return new Rectangle(edgeX, pos.Y, current.WindowWidth, current.WindowHeight);
+            }
             return new Rectangle(pos.X, pos.Y, current.WindowWidth, current.WindowHeight);
         }
     }

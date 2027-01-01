@@ -13,7 +13,7 @@ namespace AiQuotaPet.Agents.DeepSeek
         // The delivered 1789x1318 sprites all have seven fully transparent rows below the
         // last visible pixel (alpha bbox bottom is y=1311). Docking must anchor that visible
         // edge, otherwise the transparent padding adds an extra gap above the taskbar.
-        private const float DefaultVisibleBodyBottomY = 1311f;
+        internal const float DefaultVisibleBodyBottomY = 1311f;
 
         private readonly double _lowBalanceCny;
         private readonly decimal _lowBalanceDec;

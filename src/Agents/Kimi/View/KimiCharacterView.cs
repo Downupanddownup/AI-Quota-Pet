@@ -10,7 +10,7 @@ using AiQuotaPet.Storage;
 
 namespace AiQuotaPet.Agents.Kimi.View
 {
-    public sealed class KimiCharacterView : ICharacterView, IResourceReleasable, IMirrorPolicy, IActionTiming, ICanvasLayoutInfo, ISkinViewValidation
+    public sealed class KimiCharacterView : ICharacterView, IResourceReleasable, IMirrorPolicy, IActionTiming, ICanvasLayoutInfo, ISkinViewValidation, IBodyBottomAnchorPolicy
     {
         private readonly IAssetSource _assets;
         private readonly string _assetDir;
@@ -45,6 +45,8 @@ namespace AiQuotaPet.Agents.Kimi.View
             if (dockMode == "left" || dockMode == "right") _lastSide = dockMode;
             return (_lastSide == "right") ^ flipExtra;
         }
+
+        public float GetVisibleBottomAnchorY() { return 1024f; }
 
         public int GetActionDurationMs(ShortActionKind kind)
         {

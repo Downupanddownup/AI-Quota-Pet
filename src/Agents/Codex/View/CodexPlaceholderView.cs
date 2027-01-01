@@ -10,7 +10,7 @@ using AiQuotaPet.Storage;
 
 namespace AiQuotaPet.Agents.Codex.View
 {
-    public sealed class CodexPlaceholderView : ICharacterView, IResourceReleasable, IMirrorPolicy, IActionTiming, ICanvasLayoutInfo, ISkinViewValidation
+    public sealed class CodexPlaceholderView : ICharacterView, IResourceReleasable, IMirrorPolicy, IActionTiming, ICanvasLayoutInfo, ISkinViewValidation, IBodyBottomAnchorPolicy
     {
         private readonly IAssetSource _assets;
         private readonly string _assetDir;
@@ -49,6 +49,8 @@ namespace AiQuotaPet.Agents.Codex.View
             if (dockMode == "left" || dockMode == "right") _lastDockSide = dockMode;
             return (_lastDockSide == "left") ^ flipExtra;
         }
+
+        public float GetVisibleBottomAnchorY() { return _layout.CanvasHeight; }
 
         public int GetActionDurationMs(ShortActionKind kind)
         {

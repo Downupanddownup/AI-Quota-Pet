@@ -240,7 +240,7 @@ namespace AiQuotaPet.Tests
                     }
                 }
 
-                // Edge mode 8/4px checks.
+                // Edge mode 8px side margin with visible bottom flush to workArea.Bottom.
                 foreach (string dock in new[] { "left", "right" })
                 {
                     core.SetDockMode(dock); core.SetDockAlignMode("edge"); core.SetFlip(false); core.SetSizePx(720);
@@ -249,7 +249,7 @@ namespace AiQuotaPet.Tests
                         SwitchRoleImmediate(core, "codex"); core.SelectSkin("codex", sid);
                         var f = core.GetFrameSnapshot();
                         var r = core.GetWindowLayout(dock, wa);
-                        var exp = DockSnap.GetDockCornerPosition(dock, r.Width, r.Height, wa, 8, 4);
+                        var exp = DockSnap.GetDockCornerPosition(dock, r.Width, r.Height, wa, 8, 0);
                         if (r.X != exp.X || r.Y != exp.Y) edgeOk = false;
                     }
                 }

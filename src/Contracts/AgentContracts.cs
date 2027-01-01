@@ -60,6 +60,11 @@ namespace AiQuotaPet.Contracts
         bool ResolveMirror(string dockMode, bool flipExtra);
     }
 
+    public interface IBodyBottomAnchorPolicy
+    {
+        float GetVisibleBottomAnchorY();
+    }
+
     public interface IActionTiming
     {
         int GetActionDurationMs(ShortActionKind kind);

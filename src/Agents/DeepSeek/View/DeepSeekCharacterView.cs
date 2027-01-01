@@ -11,7 +11,7 @@ using AiQuotaPet.Storage;
 namespace AiQuotaPet.Agents.DeepSeek.View
 {
     /// <summary>Draws the five supplied whale-girl images and overlays the two-line tablet text (never mirrored glyphs).</summary>
-    public sealed class DeepSeekCharacterView : ICharacterView, IResourceReleasable, IMirrorPolicy, IActionTiming, ICanvasLayoutInfo, ISkinViewValidation
+    public sealed class DeepSeekCharacterView : ICharacterView, IResourceReleasable, IMirrorPolicy, IActionTiming, ICanvasLayoutInfo, ISkinViewValidation, IBodyBottomAnchorPolicy
     {
         private const float TabletCenterX = 846f;
         private const float TabletCenterY = 985f;
@@ -52,6 +52,8 @@ namespace AiQuotaPet.Agents.DeepSeek.View
             if (dockMode == "left" || dockMode == "right") _lastDockSide = dockMode;
             return (_lastDockSide == "left") ^ flipExtra;
         }
+
+        public float GetVisibleBottomAnchorY() { return DeepSeekModule.DefaultVisibleBodyBottomY; }
 
         public int GetActionDurationMs(ShortActionKind kind)
         {
