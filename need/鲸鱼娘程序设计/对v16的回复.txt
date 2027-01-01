@@ -1,0 +1,2 @@
+﻿image: "C:\Users\io2o\.ai-clipboard-image-cache\shot-20270101-161752.png";
+

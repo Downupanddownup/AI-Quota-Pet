@@ -1,0 +1,5 @@
+﻿image: "C:\Users\io2o\.ai-clipboard-image-cache\shot-20270101-141204.png";
+
+除此之外，那个宝石，我发现宝石下面的衔接处很奇怪，所以我让豆包重新帮我出了一个版本。把下面那个衔接点那个那那凸出来那块给去掉，换成了一个方角。你看一下这一块内容，你能一起给它加进去吗？
+
+"C:\NotSystem\project\AI-Quota-Pet\need\基础信息\豆包生成\鲸鱼娘\宝石方角.png"
