@@ -32,7 +32,8 @@ namespace AiQuotaPet.Tests
         {
             string assetsDir = ArgValue(args, "--assets", Path.GetFullPath(Path.Combine(
                 AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "out", "release", "assets")));
-            string tempRoot = Path.Combine(Path.GetTempPath(), "aiqp-tests-" + Guid.NewGuid().ToString("N"));
+            string tempRoot = ArgValue(args, "--temp-root", Path.GetFullPath(Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "out", "work", "test-temp", "aiqp-tests-" + Guid.NewGuid().ToString("N"))));
             Directory.CreateDirectory(tempRoot);
 
             string onlyGroup = ArgValue(args, "--only", null);

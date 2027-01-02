@@ -103,7 +103,7 @@ namespace AiQuotaPet.Tests
             string root = Path.Combine(tempRoot, "multiskin-tests-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
 
-            TestCatalogAndSizes(c, assetsDir);
+            TestCatalogAndSizes(c, root, assetsDir);
             TestDefaultPolicies(c, root, assetsDir);
             TestSwitchKeepsQuotaAndGuards(c, root, assetsDir);
             TestPreferenceFallbackAndRetry(c, root, assetsDir);
@@ -133,7 +133,7 @@ namespace AiQuotaPet.Tests
             return new PetCore(modules, new ExactProcessMatcher(), new AssetSource(assetsDir), store) { AutoRefreshEnabled = false };
         }
 
-        private static void TestCatalogAndSizes(Action<bool, string> c, string assetsDir)
+        private static void TestCatalogAndSizes(Action<bool, string> c, string root, string assetsDir)
         {
             var catalog = new SkinCatalog();
             var assets = new AssetSource(assetsDir);
@@ -160,7 +160,7 @@ namespace AiQuotaPet.Tests
             c(SkinCatalog.IsSafeSkinId("default") && SkinCatalog.IsSafeSkinId("v3-test") && !SkinCatalog.IsSafeSkinId("../x") && !SkinCatalog.IsSafeSkinId("a/b") && !SkinCatalog.IsSafeSkinId("C:1"), "skin id traversal and separators rejected");
 
             // Isolation of invalid directories in a temp tree.
-            string iso = MakeScenarioAssets(assetsDir, "catalog-iso", false);
+            string iso = MakeScenarioAssets(root, assetsDir, "catalog-iso", false);
             Directory.CreateDirectory(Path.Combine(iso, "codex", "broken_json"));
             File.WriteAllText(Path.Combine(iso, "codex", "broken_json", "layout.json"), "{bad");
             Directory.CreateDirectory(Path.Combine(iso, "codex", "bad_renderer"));
@@ -297,7 +297,7 @@ namespace AiQuotaPet.Tests
 
         private static void TestPreferenceFallbackAndRetry(Action<bool, string> c, string root, string assetsDir)
         {
-            string scenario = MakeScenarioAssets(assetsDir, "fallback-retry", true);
+            string scenario = MakeScenarioAssets(root, assetsDir, "fallback-retry", true);
             string settings = Path.Combine(root, "fallback-retry-settings.json");
             string v2Dir = Path.Combine(scenario, "codex", "v2");
             string v1Dir = Path.Combine(scenario, "codex", "default");
@@ -414,7 +414,7 @@ namespace AiQuotaPet.Tests
 
         private static void TestThirdSkinNoCodeChange(Action<bool, string> c, string root, string assetsDir)
         {
-            string scenario = MakeScenarioAssets(assetsDir, "third-skin", false);
+            string scenario = MakeScenarioAssets(root, assetsDir, "third-skin", false);
             string v3Dir = Path.Combine(scenario, "codex", "v3-test");
             CopyDir(Path.Combine(scenario, "codex", "v2"), v3Dir, false);
 
@@ -652,7 +652,7 @@ namespace AiQuotaPet.Tests
         {
             string sub = Path.Combine(root, "concurrency");
             Directory.CreateDirectory(sub);
-            string scenario = MakeScenarioAssets(assetsDir, "concurrency-assets", false);
+            string scenario = MakeScenarioAssets(root, assetsDir, "concurrency-assets", false);
             string settings = Path.Combine(sub, "s.json");
             using (var core = MakeCoreDefault(settings, scenario))
             {
@@ -819,15 +819,15 @@ namespace AiQuotaPet.Tests
             Application.DoEvents();
         }
 
-        private static string MakeScenarioAssets(string assetsDir, string name, bool includeV2)
+        private static string MakeScenarioAssets(string root, string assetsDir, string name, bool includeV2)
         {
-            string root = Path.Combine(Path.GetTempPath(), "aiqp-ms-scenario-" + name + "-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(root);
-            CopyDir(Path.Combine(assetsDir, "kimi", "default"), Path.Combine(root, "kimi", "default"), false);
-            CopyDir(Path.Combine(assetsDir, "codex", "default"), Path.Combine(root, "codex", "default"), false);
-            if (includeV2) CopyDir(Path.Combine(assetsDir, "codex", "v2"), Path.Combine(root, "codex", "v2"), false);
-            else CopyDir(Path.Combine(assetsDir, "codex", "v2"), Path.Combine(root, "codex", "v2"), false);
-            return root;
+            string dir = Path.Combine(root, "scenario-" + name + "-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            CopyDir(Path.Combine(assetsDir, "kimi", "default"), Path.Combine(dir, "kimi", "default"), false);
+            CopyDir(Path.Combine(assetsDir, "codex", "default"), Path.Combine(dir, "codex", "default"), false);
+            if (includeV2) CopyDir(Path.Combine(assetsDir, "codex", "v2"), Path.Combine(dir, "codex", "v2"), false);
+            else CopyDir(Path.Combine(assetsDir, "codex", "v2"), Path.Combine(dir, "codex", "v2"), false);
+            return dir;
         }
 
         private static string CopyDir(string src, string dst, bool overwrite)
