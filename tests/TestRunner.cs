@@ -55,6 +55,7 @@ namespace AiQuotaPet.Tests
                 RunGroup("MultiSkin", delegate { MultiSkinTests.RunAll(Assert, tempRoot, assetsDir); });
                 RunGroup("SizeAndTransition", delegate { SizeAndTransitionTests.RunAll(Assert, tempRoot, assetsDir); });
                 RunGroup("DeepSeek", delegate { DeepSeekTests.RunAll(Assert, tempRoot, assetsDir); });
+                RunGroup("DeepSeekV2Skin", delegate { DeepSeekV2SkinTests.RunAll(Assert, tempRoot, assetsDir); });
                 RunGroup("AnimationHandoff", delegate { AnimationHandoffTests.RunAll(Assert, tempRoot, assetsDir); });
                 }
             }

@@ -1,0 +1,43 @@
+{
+  "FormatVersion": 1,
+  "AgentId": "deepseek",
+  "CanvasWidth": 1614,
+  "CanvasHeight": 1461,
+  "PivotX": 805,
+  "PivotY": 1461,
+  "MirrorCharacters": false,
+  "Images": {
+    "normal": "images/normal.png",
+    "enter": "images/normal.png",
+    "low": "images/low.png",
+    "offline": "images/offline.png",
+    "consume": "images/consume.png"
+  },
+  "FallbackImage": "images/fallback.png",
+  "Regions": {},
+  "Quads": {
+    "panel": [
+      { "X": 552, "Y": 918 },
+      { "X": 1025, "Y": 902 },
+      { "X": 1032, "Y": 1195 },
+      { "X": 556, "Y": 1200 }
+    ]
+  },
+  "Ring": { "Cx": 807, "Cy": 659, "Radius": 100, "StrokeWidth": 8 },
+  "VisibleBodyBottomY": 1461,
+  "PanelStyle": {
+    "MarginX": 30,
+    "Row1YFrac": 0.30,
+    "Row2YFrac": 0.70,
+    "LabelFontSize": 29,
+    "ValueFontSize": 58,
+    "LabelColorHex": "#E2F6FF",
+    "ValueTopHex": "#F7FDFF",
+    "ValueBottomHex": "#8FE6FF",
+    "AccentColorHex": "#7CEBFF"
+  },
+  "Actions": {
+    "enter": { "DurationMs": 680, "OffsetX": 0, "OffsetY": -22, "ScaleDelta": 0 },
+    "consume": { "DurationMs": 860, "OffsetX": 8, "OffsetY": 0, "ScaleDelta": 0 }
+  }
+}

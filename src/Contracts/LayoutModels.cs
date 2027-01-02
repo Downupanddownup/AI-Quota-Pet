@@ -28,6 +28,19 @@ namespace AiQuotaPet.Contracts
         public ActionSpec() { DurationMs = 700; }
     }
 
+    public sealed class PanelStyleSpec
+    {
+        public float? MarginX { get; set; }
+        public float? Row1YFrac { get; set; }
+        public float? Row2YFrac { get; set; }
+        public float? LabelFontSize { get; set; }
+        public float? ValueFontSize { get; set; }
+        public string LabelColorHex { get; set; }
+        public string ValueTopHex { get; set; }
+        public string ValueBottomHex { get; set; }
+        public string AccentColorHex { get; set; }
+    }
+
     public sealed class CharacterLayout
     {
         public int FormatVersion { get; set; }
@@ -43,6 +56,8 @@ namespace AiQuotaPet.Contracts
         public Dictionary<string, List<Vec2>> Quads { get; set; }
         public RingSpec Ring { get; set; }
         public Dictionary<string, ActionSpec> Actions { get; set; }
+        public float? VisibleBodyBottomY { get; set; }
+        public PanelStyleSpec PanelStyle { get; set; }
 
         public CharacterLayout()
         {

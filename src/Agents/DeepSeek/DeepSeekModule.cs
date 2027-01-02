@@ -56,12 +56,14 @@ namespace AiQuotaPet.Agents.DeepSeek
 
         public ICharacterView CreateView(IAssetSource assets) { return new DeepSeekCharacterView(assets); }
 
-        public IList<string> GetSupportedRenderers() { return new List<string> { "deepseek-balance" }; }
+        public IList<string> GetSupportedRenderers() { return new List<string> { "deepseek-balance", "deepseek-aurora" }; }
 
         public string ResolveRenderer(string requestedRenderer)
         {
             if (string.IsNullOrEmpty(requestedRenderer)) return "deepseek-balance";
-            return string.Equals(requestedRenderer, "deepseek-balance", StringComparison.Ordinal) ? "deepseek-balance" : null;
+            if (string.Equals(requestedRenderer, "deepseek-balance", StringComparison.Ordinal)) return "deepseek-balance";
+            if (string.Equals(requestedRenderer, "deepseek-aurora", StringComparison.Ordinal)) return "deepseek-aurora";
+            return null;
         }
 
         public void ApplySkinDefaults(SkinDescriptor skin, CharacterLayout layout, SkinManifest manifest)
@@ -82,7 +84,8 @@ namespace AiQuotaPet.Agents.DeepSeek
 
         public ICharacterView CreateView(IAssetSource assets, SkinDescriptor skin)
         {
-            return new DeepSeekCharacterView(assets, skin.AssetDir);
+            if (skin == null) return new DeepSeekCharacterView(assets);
+            return new DeepSeekCharacterView(assets, skin.AssetDir, skin.Renderer);
         }
 
         public string BuildSummary(CharacterFrame frame)

@@ -614,7 +614,7 @@ namespace AiQuotaPet.Tests
                     "missing DeepSeek art disables only the whale-girl role");
             }
 
-            // Corrupt DeepSeek layout: only DeepSeek is unavailable, other roles still scan and preview normally.
+            // Corrupt only DeepSeek default layout: role falls back to healthy sibling skin (v2), other roles unaffected.
             string badDeep = Path.Combine(dir, "assets-bad-deepseek-layout");
             CopyDir(assetsDir, badDeep);
             File.WriteAllText(Path.Combine(badDeep, "deepseek", "default", "layout.json"), "{not valid json");
@@ -622,10 +622,29 @@ namespace AiQuotaPet.Tests
                 new ExactProcessMatcher(), new AssetSource(badDeep), new SettingsStore(Path.Combine(dir, "bad-deep-settings.json"))) { AutoRefreshEnabled = false })
             {
                 c(core.GetAgentRuntimeDisabledReason("codex").Length == 0 && core.GetAgentRuntimeDisabledReason("kimi").Length == 0 &&
-                  core.GetAgentRuntimeDisabledReason("deepseek").Length > 0,
-                    "corrupt DeepSeek layout disables only DeepSeek");
+                  core.GetAgentRuntimeDisabledReason("deepseek").Length == 0 && core.IsAgentEnabled("deepseek"),
+                    "corrupt DeepSeek default layout falls back to healthy v2 skin without disabling role");
+                core.PreviewScenarioForAgent("deepseek", "normal");
+                c(core.GetFrameSnapshot() != null && core.GetFrameSnapshot().AgentId == "deepseek", "DeepSeek preview works on fallback skin when default layout corrupt");
+                core.ExitPreview();
                 core.PreviewScenarioForAgent("codex", "normal");
-                c(core.GetFrameSnapshot() != null && core.GetFrameSnapshot().AgentId == "codex", "Codex preview still works with corrupt DeepSeek layout");
+                c(core.GetFrameSnapshot() != null && core.GetFrameSnapshot().AgentId == "codex", "Codex preview still works with corrupt DeepSeek default layout");
+                core.ExitPreview();
+            }
+
+            // Corrupt every DeepSeek skin layout: only DeepSeek becomes unavailable, other roles still scan and preview normally.
+            string badAllDeep = Path.Combine(dir, "assets-bad-all-deepseek-layouts");
+            CopyDir(assetsDir, badAllDeep);
+            foreach (string skinDir in Directory.GetDirectories(Path.Combine(badAllDeep, "deepseek")))
+                File.WriteAllText(Path.Combine(skinDir, "layout.json"), "{not valid json");
+            using (var core = new PetCore(new List<IAgentModule> { new KimiModule(10), new CodexModule(10, false), new DeepSeekModule(20, Path.Combine(dir, "deep-data-2b")) },
+                new ExactProcessMatcher(), new AssetSource(badAllDeep), new SettingsStore(Path.Combine(dir, "bad-all-deep-settings.json"))) { AutoRefreshEnabled = false })
+            {
+                c(core.GetAgentRuntimeDisabledReason("codex").Length == 0 && core.GetAgentRuntimeDisabledReason("kimi").Length == 0 &&
+                  core.GetAgentRuntimeDisabledReason("deepseek").Length > 0,
+                    "corrupt all DeepSeek layouts disables only DeepSeek");
+                core.PreviewScenarioForAgent("codex", "normal");
+                c(core.GetFrameSnapshot() != null && core.GetFrameSnapshot().AgentId == "codex", "Codex preview still works with all DeepSeek layouts corrupt");
                 core.ExitPreview();
             }
 

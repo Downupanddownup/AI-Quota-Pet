@@ -26,19 +26,25 @@ namespace AiQuotaPet.Agents.DeepSeek.View
 
         private readonly IAssetSource _assets;
         private readonly string _assetDir;
+        private readonly string _renderer;
         private readonly CharacterLayout _layout;
         private readonly Dictionary<string, Bitmap> _rawCache = new Dictionary<string, Bitmap>();
         private readonly Dictionary<string, Bitmap> _scaledCache = new Dictionary<string, Bitmap>();
+        private Bitmap _auroraCache;
+        private string _auroraCacheKey = "";
         private string _lastDockSide = "right";
         private bool _lastSpriteDrawn;
 
         public DeepSeekCharacterView(IAssetSource assets) : this(assets, "deepseek/default") { }
 
-        public DeepSeekCharacterView(IAssetSource assets, string assetDir)
+        public DeepSeekCharacterView(IAssetSource assets, string assetDir) : this(assets, assetDir, null) { }
+
+        public DeepSeekCharacterView(IAssetSource assets, string assetDir, string renderer)
         {
             _assets = assets;
             _assetDir = string.IsNullOrEmpty(assetDir) ? "deepseek/default" : assetDir.Replace('\\', '/').TrimEnd('/');
             _layout = LayoutLoader.LoadFromFile(assets.ResolvePath(_assetDir + "/layout.json"));
+            _renderer = string.IsNullOrEmpty(renderer) ? "deepseek-balance" : renderer;
         }
 
         public CharacterLayout Layout { get { return _layout; } }
@@ -52,7 +58,10 @@ namespace AiQuotaPet.Agents.DeepSeek.View
             return (_lastDockSide == "left") ^ flipExtra;
         }
 
-        public float GetVisibleBottomAnchorY() { return DeepSeekModule.DefaultVisibleBodyBottomY; }
+        public float GetVisibleBottomAnchorY()
+        {
+            return _layout.VisibleBodyBottomY.HasValue ? _layout.VisibleBodyBottomY.Value : DeepSeekModule.DefaultVisibleBodyBottomY;
+        }
 
         public int GetActionDurationMs(ShortActionKind kind)
         {
@@ -120,6 +129,12 @@ namespace AiQuotaPet.Agents.DeepSeek.View
             string balanceText = hasBalance ? DeepSeekUiText.FormatBoardBalance(balance) : "—";
             string todayText = hasToday ? DeepSeekUiText.FormatBoardToday(today) : "—";
 
+            if (string.Equals(_renderer, "deepseek-aurora", StringComparison.Ordinal))
+            {
+                DrawAuroraTabletPanel(g, frame, quad, balanceText, todayText, sx, sy, ox, oy);
+                return;
+            }
+
             float cx = 0f, cy = 0f;
             for (int i = 0; i < 4; i++) { cx += quad[i].X; cy += quad[i].Y; }
             cx *= 0.25f; cy *= 0.25f;
@@ -148,6 +163,40 @@ namespace AiQuotaPet.Agents.DeepSeek.View
             }
 
             g.Restore(panelState);
+        }
+
+        private void DrawAuroraTabletPanel(Graphics g, CharacterFrame frame, List<Vec2> quad, string balanceText, string todayText,
+            float sx, float sy, float ox, float oy)
+        {
+            float lw = (float)Math.Sqrt(Math.Pow(quad[1].X - quad[0].X, 2) + Math.Pow(quad[1].Y - quad[0].Y, 2));
+            float lh = (float)Math.Sqrt(Math.Pow(quad[3].X - quad[0].X, 2) + Math.Pow(quad[3].Y - quad[0].Y, 2));
+            if (lw < 20f || lh < 20f) return;
+
+            bool lowAccent = frame.State == SustainedState.Low || frame.State == SustainedState.Exhausted || frame.IsExhaustedExplicit;
+            string key = balanceText + "|" + todayText + "|" + lowAccent.ToString();
+            if (_auroraCache == null || !string.Equals(_auroraCacheKey, key, StringComparison.Ordinal))
+            {
+                var next = DeepSeekAuroraPanelRenderer.BuildPanel(lw, lh, balanceText, todayText, lowAccent, _layout.PanelStyle);
+                if (_auroraCache != null) _auroraCache.Dispose();
+                _auroraCache = next;
+                _auroraCacheKey = next != null ? key : "";
+            }
+            if (_auroraCache == null) return;
+
+            var sq = new PointF[4];
+            for (int i = 0; i < 4; i++)
+            {
+                float px = frame.Mirror ? (_layout.CanvasWidth - quad[i].X) * sx + ox : quad[i].X * sx + ox;
+                sq[i] = new PointF(px, oy + quad[i].Y * sy);
+            }
+            PointF d0 = frame.Mirror ? sq[1] : sq[0];
+            PointF d1 = frame.Mirror ? sq[0] : sq[1];
+            PointF d2 = frame.Mirror ? sq[2] : sq[3];
+            var state = g.Save();
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.SmoothingMode = SmoothingMode.HighQuality;
+            g.DrawImage(_auroraCache, new[] { d0, d1, d2 });
+            g.Restore(state);
         }
 
         private static void DrawLeftLabel(Graphics g, string label, Font font, float centerY)
@@ -248,6 +297,7 @@ namespace AiQuotaPet.Agents.DeepSeek.View
         {
             foreach (var kv in _scaledCache) kv.Value.Dispose();
             _scaledCache.Clear();
+            if (_auroraCache != null) { _auroraCache.Dispose(); _auroraCache = null; _auroraCacheKey = ""; }
         }
 
         public void Dispose()
