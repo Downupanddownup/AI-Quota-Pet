@@ -159,12 +159,12 @@ namespace AiQuotaPet.Presentation
         private void PaintDetails(Graphics g, RingContent c, bool compact)
         {
             float stroke = Moon ? 2.47f : 3f;
-            using (var p = new Pen(RGB(Moon ? 0x4B5475 : 0xEDE6E4), stroke))
+            using (var p = new Pen(RGB(Moon ? 0xC4C2D6 : 0xEDE6E4), stroke))
             {
                 g.DrawEllipse(p, -64, -64, 128, 128);
                 if (!c.Stale && c.Ratio > 0)
                 {
-                    p.Color = RGB(Moon ? 0xA5A0BC : 0xB3AFBC);
+                    p.Color = RGB(Moon ? 0x827C9E : 0xB3AFBC);
                     p.StartCap = p.EndCap = LineCap.Round;
                     if (c.Ratio >= 1) g.DrawEllipse(p, -64, -64, 128, 128);
                     else g.DrawArc(p, -64, -64, 128, 128, -90, (float)(360 * c.Ratio));

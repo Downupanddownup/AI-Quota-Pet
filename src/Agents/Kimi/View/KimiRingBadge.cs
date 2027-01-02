@@ -13,8 +13,10 @@ namespace AiQuotaPet.Agents.Kimi.View
 
         protected override void PaintFace(Graphics g, Image art, bool missing)
         {
-            Disc(g, RGB(0x212944), 70);
-            Disc(g, RGB(0x222A49), 69);
+            using (var rim = new LinearGradientBrush(new Rectangle(-70, -70, 140, 140),
+                                                     RGB(0xFCFBFF), RGB(0xA8A4BD), 60f))
+                g.FillEllipse(rim, -70, -70, 140, 140);
+            Disc(g, RGB(0xE4E3F0), 67);
             Disc(g, RGB(missing ? 0xCFD2DF : 0xFAF9FF), 59);
             if (missing || art == null) return;
             using (var circle = new GraphicsPath())
