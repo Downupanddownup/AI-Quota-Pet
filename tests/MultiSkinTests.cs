@@ -146,7 +146,12 @@ namespace AiQuotaPet.Tests
             c(cs[0].DisplayName == "ChatGPT V1" && cs[1].DisplayName == "ChatGPT V2" && cs[1].IsAvailable, "codex skins have expected display names and availability");
             c(cs[0].IsAvailable && !cs[0].UseBodyHeightScale && Math.Abs(cs[0].BodyCenterX - 858.5f) < 0.01f, "V1 default keeps legacy scaling and pivot-based center");
             c(cs[1].UseBodyHeightScale && Math.Abs(cs[1].BodyCenterX - 865f) < 0.01f && Math.Abs(cs[1].BodyTopY - 145f) < 0.01f && Math.Abs(cs[1].BodyBottomY - 1370f) < 0.01f, "V2 reads body center/top/bottom from skin.json");
-            c(ks.Count == 1 && ks[0].IsAvailable && Math.Abs(ks[0].BodyCenterX - 677f) < 0.01f, "Kimi default skin descriptor uses Kimi body center in 1304 logical canvas");
+            c(ks.Exists(s => s.SkinId == "default" && s.IsAvailable &&
+                Math.Abs(s.BodyCenterX - 677f) < 0.01f),
+                "Kimi default is available with body center 677");
+            c(ks.Exists(s => s.SkinId == "b2" && s.IsAvailable &&
+                Math.Abs(s.BodyCenterX - 677f) < 0.01f),
+                "Kimi b2 is available with body center 677");
             c(new AiQuotaPet.Agents.Kimi.View.KimiCharacterView(new AssetSource(assetsDir)).GetVisibleBottomAnchorY() == 1024f
               && new AiQuotaPet.Agents.Codex.View.CodexPlaceholderView(new AssetSource(assetsDir)).GetVisibleBottomAnchorY() == 1373f
               && new AiQuotaPet.Agents.DeepSeek.View.DeepSeekCharacterView(new AssetSource(assetsDir)).GetVisibleBottomAnchorY() == 1311f,

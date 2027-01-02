@@ -1,0 +1,15 @@
+﻿Q1：（请转 GPT）`tests/MultiSkinTests.cs:149` 的 `ks.Count == 1` 会因新增 b2 失败，是否同意更新该断言并跑完整离线测试（不用 `-SkipTests`）？
+答：-
+
+Q2：（请转 GPT）B2 的平板四角 `Quads.panel` 和月亮球 `Ring` 是否做过像素级贴合测量？实机若只有 B2 需要微调，是否直接改 `b2/layout.json` 即可？
+答：-
+
+Q3：是否授权我在实施时同步修改 `tests/MultiSkinTests.cs` 第 149 行这一处测试断言？
+答：-
+
+Q4：B2 验收通过后，最终交付落点是只更新项目源码目录，还是连 `out/release` 一起替换？
+答：替换掉，不然没法验收
+
+
+
+GPT啊，Kimi看完你的方案之后提了一些问题，就在这上面。你看看怎么回复？
