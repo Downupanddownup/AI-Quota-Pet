@@ -1,0 +1,3 @@
+﻿image: "C:\Users\io2o\.ai-clipboard-image-cache\shot-20270102-163526.png";
+
+喂，你看出来这个窗口它的问题在哪了吗？

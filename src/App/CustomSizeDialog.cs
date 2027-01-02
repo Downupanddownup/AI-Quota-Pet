@@ -6,6 +6,7 @@ namespace AiQuotaPet.App
 {
     public sealed class CustomSizeDialog : Form
     {
+        private Label _titleLabel;
         private readonly Func<int> _getMaxAllowed;
         private readonly Func<int, int> _getWindowHeightForBase;
         private readonly Action<int?> _setPreview;
@@ -40,7 +41,7 @@ namespace AiQuotaPet.App
             StartPosition = FormStartPosition.CenterScreen;
             KeyPreview = true;
 
-            var title = new Label
+            var title = _titleLabel = new Label
             {
                 Text = "调整桌宠基准尺寸（全角色共用）",
                 Left = 18, Top = 14, Width = 420, Height = 24,
@@ -50,11 +51,11 @@ namespace AiQuotaPet.App
             _input = new TextBox { Left = 328, Top = 50, Width = 100, Text = initialValue.ToString() };
             _minusBtn = new Button { Left = 18, Top = 94, Width = 78, Height = 30, Text = "−5%" };
             _plusBtn = new Button { Left = 104, Top = 94, Width = 78, Height = 30, Text = "+5%" };
-            _infoLabel = new Label { Left = 192, Top = 100, Width = 250, Height = 24, Text = "" };
-            _errorLabel = new Label { Left = 18, Top = 134, Width = 420, Height = 38, ForeColor = Color.Firebrick, Text = "" };
-            _fitBtn = new Button { Left = 18, Top = 174, Width = 180, Height = 32, Text = "", Visible = false };
-            _okBtn = new Button { Left = 270, Top = 178, Width = 80, Height = 32, Text = "确认", DialogResult = DialogResult.OK };
-            _cancelBtn = new Button { Left = 360, Top = 178, Width = 80, Height = 32, Text = "取消", DialogResult = DialogResult.Cancel };
+            _infoLabel = new Label { Left = 192, Top = 121, Width = 260, Height = 22, Text = "" };
+            _errorLabel = new Label { Left = 18, Top = 159, Width = 428, Height = 24, ForeColor = Color.Firebrick, Text = "" };
+            _fitBtn = new Button { Left = 18, Top = 191, Width = 190, Height = 32, Text = "", Visible = false };
+            _okBtn = new Button { Left = 270, Top = 191, Width = 80, Height = 32, Text = "确认", DialogResult = DialogResult.OK };
+            _cancelBtn = new Button { Left = 360, Top = 191, Width = 80, Height = 32, Text = "取消", DialogResult = DialogResult.Cancel };
 
             _track.ValueChanged += delegate { if (!_syncing) SetFromTrack(); };
             _input.TextChanged += delegate { if (!_syncing) ValidateAndPreview(); };
@@ -91,8 +92,70 @@ namespace AiQuotaPet.App
 
             KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) { e.Handled = true; e.SuppressKeyPress = true; CancelAndClose(); } };
             FormClosing += (s, e) => { if (DialogResult != DialogResult.OK) _setPreview(null); };
+            _track.HandleCreated += delegate { LayoutRows(); };
 
             SyncControls(initialValue);
+            UpdateInfo(initialValue);
+            LayoutRows();
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            LayoutRows();
+        }
+
+        private void LayoutRows()
+        {
+            int fullW = Math.Max(200, ClientSize.Width - 36);
+            int titleH = MeasureLabelHeight(_titleLabel, "调整桌宠基准尺寸（全角色共用）", fullW);
+            _titleLabel.Top = 14; _titleLabel.Width = fullW; _titleLabel.Height = Math.Max(26, titleH);
+            int trackTop = _titleLabel.Bottom + 6;
+            _track.Top = trackTop;
+            _input.Top = trackTop + 6;
+
+            int row2Top = _track.Bottom + 8;
+            _minusBtn.Left = 18;
+            _minusBtn.Top = row2Top;
+            _plusBtn.Left = 104;
+            _plusBtn.Top = row2Top;
+
+            int infoTop = row2Top + 38;
+            int infoH = Math.Max(24, MeasureLabelHeight(_infoLabel, "基准 1400 px · 当前约高 1400 px", fullW));
+            _infoLabel.Left = 18;
+            _infoLabel.Top = infoTop;
+            _infoLabel.Width = fullW;
+            _infoLabel.Height = infoH;
+            _infoLabel.TextAlign = ContentAlignment.MiddleLeft;
+
+            int errorTop = infoTop + infoH + 4;
+            int sampleErrH = MeasureLabelHeight(_errorLabel, "当前屏幕与停靠规则最多完整显示约 1400 px，可一键改为该值", fullW);
+            int curErrH = string.IsNullOrEmpty(_errorLabel.Text) ? 0 : MeasureLabelHeight(_errorLabel, _errorLabel.Text, fullW);
+            int errorH = Math.Max(24, Math.Max(sampleErrH, curErrH));
+            _errorLabel.Left = 18;
+            _errorLabel.Top = errorTop;
+            _errorLabel.Width = fullW;
+            _errorLabel.Height = errorH;
+
+            int btnRowTop = errorTop + errorH + 10;
+            _fitBtn.Left = 18;
+            _fitBtn.Top = btnRowTop;
+            _fitBtn.Width = 190;
+            _fitBtn.Height = 32;
+            _okBtn.Left = 270;
+            _okBtn.Top = btnRowTop;
+            _cancelBtn.Left = 360;
+            _cancelBtn.Top = btnRowTop;
+
+            int clientHeight = btnRowTop + 32 + 16;
+            if (ClientSize.Width > 0 && ClientSize.Height != clientHeight)
+                ClientSize = new Size(ClientSize.Width, clientHeight);
+        }
+
+        private static int MeasureLabelHeight(Label lbl, string text, int width)
+        {
+            Size sz = TextRenderer.MeasureText(text ?? "", lbl.Font, new Size(width, 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+            return sz.Height + 4;
         }
 
         private int SafeMax()
@@ -185,8 +248,7 @@ namespace AiQuotaPet.App
             int wh;
             try { wh = _getWindowHeightForBase(baseToShow); } catch { wh = baseToShow; }
             _infoLabel.Text = "基准 " + baseToShow + " px · 当前约高 " + wh + " px";
-            _infoLabel.Left = 192;
-            _infoLabel.Top = 100;
+            if (_minusBtn != null && _track != null) LayoutRows();
         }
 
         public void CancelAndClose()
