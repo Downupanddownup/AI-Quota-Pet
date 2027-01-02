@@ -11,21 +11,21 @@ namespace AiQuotaPet.Agents.Kimi.View
         public KimiRingBadge(IAssetSource assets) : base(assets, "rings/moon.png") { }
         protected override bool Moon { get { return true; } }
 
+        private const float FaceRadius = 68.2f;
+
         protected override void PaintFace(Graphics g, Image art, bool missing)
         {
-            using (var rim = new LinearGradientBrush(new Rectangle(-70, -70, 140, 140),
-                                                     RGB(0xFCFBFF), RGB(0xA8A4BD), 60f))
-                g.FillEllipse(rim, -70, -70, 140, 140);
-            Disc(g, RGB(0xE4E3F0), 67);
-            Disc(g, RGB(missing ? 0xCFD2DF : 0xFAF9FF), 59);
-            if (missing || art == null) return;
+            if (missing) { Disc(g, RGB(0xCFD2DF), FaceRadius); return; }
+            Disc(g, RGB(0xFAF9FF), 66f);
+            if (art == null) return;
             using (var circle = new GraphicsPath())
             {
-                circle.AddEllipse(-59, -59, 118, 118);
+                circle.AddEllipse(-FaceRadius, -FaceRadius, FaceRadius * 2, FaceRadius * 2);
                 var state = g.Save();
                 g.SetClip(circle);
-                g.DrawImage(art, -65, -65, 130, 130);
-                Disc(g, Color.FromArgb(50, 244, 244, 255), 60);
+                const float artHalf = 74.5f;
+                g.DrawImage(art, -artHalf, -artHalf, artHalf * 2, artHalf * 2);
+                Disc(g, Color.FromArgb(50, 244, 244, 255), 66f);
                 g.Restore(state);
             }
         }
@@ -33,16 +33,17 @@ namespace AiQuotaPet.Agents.Kimi.View
         protected override GraphicsPath Shadow(double ratio)
         {
             if (!(ratio > 0)) return null;
+            float faceR = FaceRadius;
             var path = new GraphicsPath();
-            if (ratio >= 1) path.AddEllipse(-59, -59, 118, 118);
+            if (ratio >= 1) path.AddEllipse(-faceR, -faceR, faceR * 2, faceR * 2);
             else
             {
                 // Each horizontal chord has exactly 'ratio' of its length in shadow.
-                path.AddArc(-59, -59, 118, 118, 90, 180);
-                float offset = (float)((2 * ratio - 1) * 59);
+                path.AddArc(-faceR, -faceR, faceR * 2, faceR * 2, 90, 180);
+                float offset = (float)((2 * ratio - 1) * faceR);
                 float radius = Math.Abs(offset);
-                if (radius < 0.001f) path.AddLine(0, -59, 0, 59);
-                else path.AddArc(-radius, -59, radius * 2, 118, -90, Math.Sign(offset) * 180);
+                if (radius < 0.001f) path.AddLine(0, -faceR, 0, faceR);
+                else path.AddArc(-radius, -faceR, radius * 2, faceR * 2, -90, Math.Sign(offset) * 180);
             }
             path.CloseFigure();
             return path;
