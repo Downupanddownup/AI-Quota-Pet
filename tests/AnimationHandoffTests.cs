@@ -214,6 +214,14 @@ namespace AiQuotaPet.Tests
             }
         }
 
+        // Docking aligns the visible body. DeepSeek's last seven canvas rows are
+        // transparent (verified by TestDeepSeekVisibleBottomAnchor above).
+        private static bool BodyAtWorkAreaBottom(CharacterFrame frame, Rectangle bounds, Rectangle workArea)
+        {
+            double anchor = bounds.Top + bounds.Height * (double)frame.BodyBottomY / frame.CanvasHeight;
+            return Math.Abs(anchor - workArea.Bottom) <= 0.5;
+        }
+
         private static void RunHandoffCase(Action<bool, string> c, string root, string assetsDir, string targetRole, int sizePx, string dockMode)
         {
             string tag = targetRole + "/" + sizePx + "/" + dockMode;
@@ -266,7 +274,7 @@ namespace AiQuotaPet.Tests
                     first.ShortAction == ShortActionKind.None && !core.HasActiveAnimation,
                     tag + ": consume accepted without advancing while the static role is visible");
                 c(win.RenderCount == renderCountBefore && ctx.LastTransitionFrameCount == 1 &&
-                    win.ActualScreenBounds == firstRect && win.Bounds == firstRect && firstRect.Bottom <= workArea.Bottom,
+                    win.ActualScreenBounds == firstRect && win.Bounds == firstRect && BodyAtWorkAreaBottom(first, firstRect, workArea),
                     tag + ": one static frame at final bounds without a union frame or normal render");
 
                 bool settled = WaitUntil(h, delegate
@@ -296,7 +304,7 @@ namespace AiQuotaPet.Tests
                         rectsStable = false;
                         if (firstBadRect.Length == 0) firstBadRect = "native=" + actual + " managed=" + win.Bounds + " target=" + targetRect;
                     }
-                    if (actual.Bottom > workArea.Bottom) noOverlap = false;
+                    if (!BodyAtWorkAreaBottom(f, actual, workArea)) noOverlap = false;
                     if (f.ShortAction == ShortActionKind.Consume)
                     {
                         sawAction = true;
@@ -306,7 +314,7 @@ namespace AiQuotaPet.Tests
                     Thread.Sleep(5);
                 }
                 c(sawAction && sawMid && rectsStable && noOverlap,
-                    tag + ": during and after the post-handoff consume animation every frame keeps the current role rect above taskbar" + (firstBadRect.Length > 0 ? " (" + firstBadRect + ")" : ""));
+                    tag + ": during and after the post-handoff consume animation every frame keeps the visible body anchor at the work area bottom" + (firstBadRect.Length > 0 ? " (" + firstBadRect + ")" : ""));
                 c(actionWatch.ElapsedMilliseconds >= 500 && actionWatch.ElapsedMilliseconds <= 1800,
                     tag + ": post-handoff action runs its full duration rather than a truncated/early-started tail (" + actionWatch.ElapsedMilliseconds + "ms)");
                 c(core.GetFrameSnapshot().ShortAction == ShortActionKind.None, tag + ": consume action converges back to stable");

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -62,6 +62,35 @@ namespace AiQuotaPet.Tests
             c(lc.LeftValue == "43" && lc.RightValue == "57" && lc.RingValue == "98%", "low 43/57/98 values formatted without percent on columns");
             c(!lc.LeftAttention && !lc.RightAttention && lc.RingAlert && lc.Footer.Contains("5h偏紧") && !lc.Footer.Contains("周偏紧"), "43/57 + 5h 98% clearly attributes alert to short period");
             c(low.State == SustainedState.Low && low.ShortAction == ShortActionKind.None, "low preview state comes from policy");
+
+            var frame = new CharacterFrame();
+            var shortWindow = new MetricValue { Key = "short_used", PeriodMinutes = 300, Value = 79.999 };
+            frame.Snapshot.Metrics.Add(shortWindow);
+            DateTime local = new DateTime(2027, 1, 2, 23, 45, 0, DateTimeKind.Local);
+            DateTime utc = local.ToUniversalTime();
+            shortWindow.ResetsAtUtc = local.AddMinutes(85).ToUniversalTime();
+            Func<RingContent> read = () => RingContent.Create(frame, "5h 已用", false, utc);
+            c(read().Value == "79.99%" && read().Reset == "", "raw short usage governs layout before 80%");
+            shortWindow.Value = 80;
+            c(read().Reset == "明日 01:10", "midnight rollover uses explicit tomorrow label");
+            utc = utc.AddMinutes(20);
+            c(read().Reset == "01:10 重置", "local midnight changes visible reset without a new snapshot");
+            shortWindow.Value = 100;
+            c(read().Ratio == 1 && read().Reset.Length > 0, "exhaustion retains valid reset");
+            frame.IsStale = true;
+            c(read().Reset == "" && read().Stale, "stale suppresses reset");
+            frame.IsStale = false;
+            frame.State = SustainedState.Offline;
+            c(read().Reset == "" && read().Stale, "offline suppresses reset");
+            frame.State = SustainedState.Normal;
+            shortWindow.ResetsAtUtc = utc;
+            c(read().Reset == "" && read().Value == "100%", "reset time alone never grants quota");
+            shortWindow.ResetsAtUtc = null;
+            c(read().Reset == "", "missing reset restores two-line layout");
+            shortWindow.Value = 0;
+            c(read().Value == "0%" && read().Reset == "", "reset recovery");
+            shortWindow.Value = double.NaN;
+            c(read().Missing && read().Value == "--", "invalid value is neutral");
 
             var prec = CodexPanelRenderer.BuildContent(Preview(core, "precision"));
             c(prec.LeftValue == "99.99" && prec.RightValue == "0.01", "99.99 and 0.01 precision preserved");

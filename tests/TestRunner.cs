@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -8,6 +8,7 @@ using System.Web.Script.Serialization;
 using AiQuotaPet.Agents.Codex;
 using AiQuotaPet.Agents.Codex.Data;
 using AiQuotaPet.Agents.Codex.Policy;
+using AiQuotaPet.Agents.Codex.View;
 using AiQuotaPet.Agents.Kimi;
 using AiQuotaPet.Agents.Kimi.Data;
 using AiQuotaPet.Agents.Kimi.Policy;
@@ -198,16 +199,100 @@ namespace AiQuotaPet.Tests
             Assert(kp.Evaluate(null, walletLow).State == SustainedState.Low, "wallet <=5 CNY in extra_cny mode triggers Low");
         }
 
+        // Exercise the production loading path without changing the installed assets.
+        private sealed class NoRingArt : IAssetSource
+        {
+            private readonly AssetSource _source;
+            public int Attempts;
+            public NoRingArt(string root) { _source = new AssetSource(root); }
+            public string ResolvePath(string path) { return _source.ResolvePath(path); }
+            public string ReadText(string path) { return _source.ReadText(path); }
+            public Image LoadImage(string path)
+            {
+                if (!path.StartsWith("rings/", StringComparison.Ordinal)) return _source.LoadImage(path);
+                Attempts++;
+                throw new FileNotFoundException(path);
+            }
+        }
+
+        private static void TestMissingRingArt(string assetsDir)
+        {
+            var assets = new NoRingArt(assetsDir);
+            var frame = new CharacterFrame();
+            var m = new MetricValue { Key = "short_used", Value = 0, PeriodMinutes = 300 };
+            frame.Snapshot.Metrics.Add(m);
+            using (var kimi = new KimiCharacterView(assets))
+            using (var codex = new CodexPlaceholderView(assets, "codex/v2", true))
+            using (var bmp = new Bitmap(652, 512))
+            using (var surface = new DrawSurface(bmp))
+            {
+                foreach (var view in new ICharacterView[] { kimi, codex })
+                {
+                    frame.Mirror = view == kimi;
+                    int cx = frame.Mirror ? 575 : 566;
+                    int cy = frame.Mirror ? 69 : 81;
+                    int before = assets.Attempts;
+                    foreach (int used in new[] { 0, 50, 100 })
+                    {
+                        m.Value = used;
+                        surface.Clear();
+                        view.Draw(surface, frame);
+                        int dark = 0, light = 0;
+                        for (int y = cy; y < cy + 19; y++)
+                            for (int x = cx - 26; x <= cx + 26; x++)
+                            {
+                                Color px = bmp.GetPixel(x, y);
+                                if (px.A < 220) continue;
+                                if (px.GetBrightness() < 0.35f) dark++;
+                                if (px.GetBrightness() > 0.7f) light++;
+                            }
+                        Assert(dark > 25 && light > 25, "fallback retains contrasting digits " + view.GetType().Name + " " + used);
+                    }
+                    Assert(assets.Attempts == before + 1, "missing art is not reloaded every frame");
+                }
+            }
+        }
+
         private static void TestKimiDrawingMath(string assetsDir)
         {
-            Assert(KimiRingBadge.PctText(93) == "93%", "PctText formats percent");
-            Assert(KimiRingBadge.Countdown5h(double.NaN) == "--" && KimiRingBadge.Countdown5h(99 * 60 + 90) == "99:59", "Countdown5h formats and caps 99:59");
-            var gm = KimiRingBadge.Measure(new RingBadgeData(93, double.NaN, 210, double.NaN, false));
-            Assert(gm.Big == "7%" && Math.Abs(gm.Frac5h - 0.07) < 1e-9 && Math.Abs(gm.Frac5hTime - 0.30) < 1e-9, "ring draws USED arc from remaining 93 -> 7% used and elapsed time 0.30");
-            var gmCd = KimiRingBadge.Measure(new RingBadgeData(double.NaN, double.NaN, 99 * 60 + 90, double.NaN, false));
-            Assert(gmCd.Dim5h && gmCd.Big == "99:59" && gmCd.FontPct < 84, "long countdown shrinks font below 84 inside white disc");
-            using (Bitmap b = KimiRingBadge.Render(new RingBadgeData(93, double.NaN, 210, double.NaN, false)))
-                Assert(b.Width == 292 && b.Height == 292, "ring supersampled bitmap renders 292x292");
+            TestMissingRingArt(assetsDir);
+            var ringFrame = new CharacterFrame { Mirror = true };
+            var ringMetric = new MetricValue { Key = "short_used", Value = 7, PeriodMinutes = 300 };
+            ringFrame.Snapshot.Metrics.Add(ringMetric);
+            var now = new DateTime(2027, 1, 2, 18, 0, 0, DateTimeKind.Local);
+            var utc = now.ToUniversalTime();
+            ringMetric.ResetsAtUtc = now.AddMinutes(40).ToUniversalTime();
+            Func<RingContent> measure = () => RingContent.Create(ringFrame, "5h 已用", true, utc);
+            var initial = measure();
+            Assert(initial.Value == "7%" && initial.Reset == "" && Math.Abs(initial.Ratio - 0.07) < 1e-9,
+                "Kimi ring uses short_used and hides reset in regular layout");
+            ringMetric.Value = 79.9;
+            Assert(measure().Value == "79.9%" && measure().Reset == "", "Kimi does not round across 80%");
+            ringMetric.Value = 80;
+            Assert(measure().Reset == "18:40 重置", "Kimi at 80% shows local reset");
+            ringMetric.Value = 99.9;
+            Assert(measure().Value == "99.9%", "Kimi does not report premature exhaustion");
+            ringMetric.Value = null;
+            Assert(measure().Value == "--" && measure().Missing && measure().Reset == "",
+                "missing percentage never displays a countdown");
+            using (var view = new KimiCharacterView(new AssetSource(assetsDir)))
+            using (var bitmap = new Bitmap(652, 512))
+            using (var surface = new DrawSurface(bitmap))
+            {
+                // Mirrored center is (575.5, 69). Probe clear lunar areas between text and rim.
+                foreach (int used in new[] { 0, 4, 49, 50, 51, 79, 80, 100 })
+                {
+                    ringMetric.Value = used;
+                    surface.Clear();
+                    view.Draw(surface, ringFrame);
+                    var left = bitmap.GetPixel(524, 69);
+                    var right = bitmap.GetPixel(627, 69);
+                    Assert(left.A > 240 && right.A > 240 &&
+                        (used == 0 || used == 4 || left.GetBrightness() < 0.45f) &&
+                        (used == 100 ? right.GetBrightness() < 0.45f : right.GetBrightness() > 0.55f),
+                        "Kimi visible moon on mirrored side, shadow left to right at " + used);
+                }
+            }
 
             string layoutPath = Path.Combine(assetsDir, "kimi", "default", "layout.json");
             var layout = LayoutLoader.LoadFromFile(layoutPath);

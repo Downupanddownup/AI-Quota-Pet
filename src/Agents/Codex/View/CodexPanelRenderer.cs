@@ -22,11 +22,12 @@ namespace AiQuotaPet.Agents.Codex.View
         public string Footer = "";
         public bool FooterAlert;
         public double LongUsedRatio = double.NaN;
-        public string RingLabel = "5h 已用";
-        public string RingValue = "--";
-        public double ShortUsedRatio = double.NaN;
-        public bool RingMissing;
-        public bool RingAlert;
+        public RingContent Ring { get; internal set; }
+        public string RingLabel { get { return Ring.Label; } }
+        public string RingValue { get { return Ring.Value; } }
+        public double ShortUsedRatio { get { return Ring.Ratio; } }
+        public bool RingMissing { get { return Ring.Missing; } }
+        public bool RingAlert { get { return Ring.Alert; } }
     }
 
     public sealed class CodexPanelRenderer : IDisposable
@@ -38,12 +39,14 @@ namespace AiQuotaPet.Agents.Codex.View
         private static readonly Color Ink = Color.FromArgb(243, 247, 255);
         private static readonly Color Alert = Color.FromArgb(255, 126, 106);
         private static readonly Color MissingGray = Color.FromArgb(150, 166, 188);
-        private static readonly Color RingDisc = Color.FromArgb(242, 28, 43, 64);
-        private static readonly Color RingTrack = Color.FromArgb(140, 92, 112, 138);
-        private static readonly Color RingSky = Color.FromArgb(255, 135, 206, 250);
-        private static readonly Color NeutralSlate = Color.FromArgb(255, 112, 128, 152);
         private static readonly Color BarFill = Color.FromArgb(255, 232, 158, 72);
         private static readonly Color BarTrack = Color.FromArgb(255, 92, 106, 126);
+
+        private readonly PearlRing _ringCache;
+        public CodexPanelRenderer(IAssetSource assets = null, bool warm = false)
+        {
+            _ringCache = new PearlRing(assets, warm);
+        }
 
         private Bitmap _panelCache;
         private string _panelKey = "";
@@ -52,7 +55,7 @@ namespace AiQuotaPet.Agents.Codex.View
         {
             var content = BuildContent(frame);
             DrawPanel(g, layout, frame.Mirror, screenQuad, content);
-            DrawRing(g, layout, frame.Mirror, scaleX, scaleY, ox, oy, content);
+            _ringCache.Draw(g, layout.Ring, frame.Mirror, layout.CanvasWidth, scaleX, scaleY, ox, oy, content.Ring);
         }
 
         public static CodexPanelContent BuildContent(CharacterFrame frame)
@@ -67,21 +70,17 @@ namespace AiQuotaPet.Agents.Codex.View
             c.RightLabel = TitleWithPercent(longRem, "周剩余");
             c.LeftMissing = !IsUsable(longUsed);
             c.RightMissing = !IsUsable(longRem);
-            c.RingMissing = !IsUsable(shortUsed);
-            c.RingLabel = ShortPeriodLabel(shortUsed);
+            c.Ring = RingContent.Create(frame, ShortPeriodLabel(shortUsed), false, DateTime.UtcNow);
 
             bool attentionAllowed = frame.State != SustainedState.Offline;
             bool longAttention = attentionAllowed && (HasKey(frame, "long_used") || HasKey(frame, "long_remaining")) && !c.LeftMissing;
             bool shortAttention = attentionAllowed && HasKey(frame, "short_used") && !c.RingMissing;
             c.LeftAttention = longAttention;
             c.RightAttention = longAttention;
-            c.RingAlert = shortAttention;
 
             c.LeftValue = FormatPanelNumber(longUsed);
             c.RightValue = FormatPanelNumber(longRem);
-            c.RingValue = c.RingMissing ? "--" : FormatPanelNumber(shortUsed) + "%";
             c.LongUsedRatio = c.LeftMissing ? double.NaN : Clamp01(longUsed.Value.Value / 100.0);
-            c.ShortUsedRatio = c.RingMissing ? double.NaN : Clamp01(shortUsed.Value.Value / 100.0);
 
             bool notLoggedIn = snap.Status == SnapshotStatus.NotLoggedIn;
             bool offline = frame.State == SustainedState.Offline
@@ -286,49 +285,6 @@ namespace AiQuotaPet.Agents.Codex.View
             return bmp;
         }
 
-        private void DrawRing(Graphics g, CharacterLayout layout, bool mirror, float scaleX, float scaleY, float ox, float oy, CodexPanelContent c)
-        {
-            if (layout.Ring == null) return;
-            var rspec = layout.Ring;
-            float logicalCx = mirror ? layout.CanvasWidth - rspec.Cx : rspec.Cx;
-            float cx = logicalCx * scaleX + ox;
-            float cy = rspec.Cy * scaleY + oy;
-            float r = rspec.Radius * scaleY;
-            float stroke = Math.Max(2f, rspec.StrokeWidth * scaleY);
-            float scale = scaleY;
-
-            using (var db = new SolidBrush(RingDisc))
-                g.FillEllipse(db, cx - r, cy - r, r * 2f, r * 2f);
-
-            float arcR = r - stroke;
-            var box = new RectangleF(cx - arcR, cy - arcR, arcR * 2f, arcR * 2f);
-            if (c.RingMissing)
-            {
-                using (var tp = new Pen(NeutralSlate, stroke))
-                    g.DrawEllipse(tp, box);
-            }
-            else
-            {
-                using (var tp = new Pen(RingTrack, stroke))
-                    g.DrawEllipse(tp, box);
-                float sweep = (float)(c.ShortUsedRatio * 360.0);
-                if (sweep > 0.5f)
-                {
-                    using (var ap = new Pen(c.RingAlert ? Alert : RingSky, stroke))
-                    {
-                        ap.StartCap = LineCap.Round;
-                        ap.EndCap = LineCap.Round;
-                        if (sweep >= 359.5f) g.DrawEllipse(ap, box);
-                        else g.DrawArc(ap, box, -90f, sweep);
-                    }
-                }
-            }
-
-            DrawCenteredFit(g, c.RingLabel, cx, cy - 56 * scale, 46 * scale, "Microsoft YaHei UI", Ink, 210 * scale, 26 * scale);
-            Color vc = c.RingMissing ? MissingGray : (c.RingAlert ? Alert : Ink);
-            DrawCenteredFit(g, c.RingValue, cx, cy + 27 * scale, 76 * scale, "Arial", vc, 205 * scale, 40 * scale);
-        }
-
         private static float FitFontSize(Graphics g, string text, float baseSize, string family, float maxWidth, float minSize)
         {
             float size = baseSize;
@@ -380,6 +336,7 @@ namespace AiQuotaPet.Agents.Codex.View
         {
             if (_panelCache != null) { _panelCache.Dispose(); _panelCache = null; }
             _panelKey = "";
+            _ringCache.Dispose();
         }
 
         public void Dispose() { ReleaseHeavyResources(); }

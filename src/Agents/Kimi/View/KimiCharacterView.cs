@@ -17,8 +17,7 @@ namespace AiQuotaPet.Agents.Kimi.View
         private readonly CharacterLayout _layout;
         private readonly Dictionary<string, Bitmap> _scaledCache = new Dictionary<string, Bitmap>();
         private readonly Dictionary<string, Bitmap> _rawCache = new Dictionary<string, Bitmap>();
-        private Bitmap _ringCache;
-        private string _ringKey = "";
+        private readonly KimiRingBadge _ringCache;
         private Bitmap _panelCache;
         private string _panelKey = "";
         private string _lastSide = "right";
@@ -30,6 +29,7 @@ namespace AiQuotaPet.Agents.Kimi.View
         public KimiCharacterView(IAssetSource assets, string assetDir)
         {
             _assets = assets;
+            _ringCache = new KimiRingBadge(assets);
             _assetDir = string.IsNullOrEmpty(assetDir) ? "kimi/default" : assetDir.Replace('\\', '/').TrimEnd('/');
             _layout = LayoutLoader.LoadFromFile(assets.ResolvePath(_assetDir + "/layout.json"));
         }
@@ -280,28 +280,8 @@ namespace AiQuotaPet.Agents.Kimi.View
 
         private void DrawRing(Graphics g, CharacterFrame frame, float scale, float ox, float oy)
         {
-            var shortM = frame.Snapshot.GetMetric("short_used");
-            double p5Rem = shortM != null && shortM.Value.HasValue ? Math.Max(0, Math.Min(100.0, 100.0 - shortM.Value.Value)) : double.NaN;
-            double minToReset = double.NaN;
-            if (shortM != null && shortM.ResetsAtUtc.HasValue)
-                minToReset = Math.Max(0, (shortM.ResetsAtUtc.Value.ToUniversalTime() - DateTime.UtcNow).TotalMinutes);
-            bool stale = frame.IsStale || (shortM != null && shortM.Status == MetricStatus.Stale);
-
-            string key = p5Rem.ToString("0.#") + "|" + (double.IsNaN(minToReset) ? "-" : ((long)Math.Round(minToReset)).ToString()) + "|" + stale;
-            if (_ringCache == null || _ringKey != key)
-            {
-                if (_ringCache != null) _ringCache.Dispose();
-                _ringCache = KimiRingBadge.Render(new RingBadgeData(p5Rem, double.NaN, minToReset, double.NaN, stale));
-                _ringKey = key;
-            }
-
-            float ringCxLogical = _layout.Ring != null ? _layout.Ring.Cx : 153f;
-            float ringCyLogical = _layout.Ring != null ? _layout.Ring.Cy : 138f;
-            float cx = (frame.Mirror ? _layout.CanvasWidth - ringCxLogical : ringCxLogical) * scale + ox;
-            float cy = ringCyLogical * scale + oy;
-            float topLeftX = cx - (KimiRingBadge.Cx - KimiRingBadge.BoundsL) * scale;
-            float topLeftY = cy - (KimiRingBadge.Cy - KimiRingBadge.BoundsT) * scale;
-            g.DrawImage(_ringCache, new RectangleF(topLeftX, topLeftY, _ringCache.Width * scale, _ringCache.Height * scale));
+            var content = RingContent.Create(frame, "5h 已用", true, DateTime.UtcNow);
+            _ringCache.Draw(g, _layout.Ring, frame.Mirror, _layout.CanvasWidth, scale, scale, ox, oy, content);
         }
 
         private static void DrawTestBadge(Graphics g, IDrawSurface s)
@@ -332,6 +312,7 @@ namespace AiQuotaPet.Agents.Kimi.View
         {
             foreach (var kv in _scaledCache) kv.Value.Dispose();
             _scaledCache.Clear();
+            _ringCache.Dispose();
         }
 
         public void Dispose()
@@ -339,7 +320,6 @@ namespace AiQuotaPet.Agents.Kimi.View
             ReleaseHeavyResources();
             foreach (var kv in _rawCache) kv.Value.Dispose();
             _rawCache.Clear();
-            if (_ringCache != null) _ringCache.Dispose();
             if (_panelCache != null) _panelCache.Dispose();
         }
     }

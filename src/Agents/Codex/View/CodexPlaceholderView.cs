@@ -20,7 +20,7 @@ namespace AiQuotaPet.Agents.Codex.View
         private string _layoutFallbackReason = "";
         private string _lastDockSide = "right";
         private readonly Dictionary<string, Bitmap> _scaledCache = new Dictionary<string, Bitmap>();
-        private readonly CodexPanelRenderer _panelRenderer = new CodexPanelRenderer();
+        private readonly CodexPanelRenderer _panelRenderer;
 
         public CodexPlaceholderView(IAssetSource assets) : this(assets, "codex/default", false)
         {
@@ -31,6 +31,7 @@ namespace AiQuotaPet.Agents.Codex.View
             _assets = assets;
             _assetDir = string.IsNullOrEmpty(assetDir) ? "codex/default" : assetDir.Replace('\\', '/').TrimEnd('/');
             _strictHandheldOnly = strictHandheldOnly;
+            _panelRenderer = new CodexPanelRenderer(assets, _assetDir == "codex/default");
             _layout = LoadLayout(assets, _assetDir, strictHandheldOnly, out _useHandheldBoard, out _layoutFallbackReason);
         }
 
